@@ -1,8 +1,8 @@
 {
   "name": "apple-music",
   "displayName": "Apple Music",
-  "version": "1.5.6",
-  "description": "Apple Music metadata, lyrics, and AAC, Dolby, and supporter ALAC downloads with guarded track matching.",
+  "version": "1.5.7",
+  "description": "Apple Music search, metadata and lyrics, with lossless, Dolby and AAC downloads.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
     "metadata_provider",
@@ -18,7 +18,7 @@
   "signedSession": {
     "namespace": "zarz-v2",
     "baseUrl": "https://api.zarz.moe/v2",
-    "appVersion": "apple-music@1.5.1",
+    "appVersion": "apple-music@1.5.2",
     "platform": "extension",
     "schemeLabel": "ZARZ-HMAC-V1",
     "headerPrefix": "X-Zarz-",
@@ -45,26 +45,26 @@
   "qualityOptions": [
     {
       "id": "ALAC_LOSSLESS",
-      "label": "ALAC Lossless (Supporter)",
-      "description": "Apple Lossless for supporters, AAC otherwise",
+      "label": "ALAC Lossless (Alpha)",
+      "description": "Apple Lossless for supporters, still in early testing",
       "kind": "lossless"
     },
     {
       "id": "DOLBY_ATMOS",
       "label": "Dolby Atmos",
-      "description": "Dolby Atmos spatial audio",
+      "description": "Immersive spatial audio",
       "kind": "spatial"
     },
     {
       "id": "DOLBY_DIGITAL",
       "label": "Dolby Digital (AC-3)",
-      "description": "Dolby Digital surround sound (AC-3)",
+      "description": "Surround sound",
       "kind": "spatial"
     },
     {
       "id": "AAC_256",
-      "label": "AAC 256kbps",
-      "description": "AAC audio at 256kbps",
+      "label": "AAC 256 kbps",
+      "description": "AAC audio at 256 kbps",
       "kind": "lossy"
     }
   ],
@@ -147,7 +147,7 @@
       "key": "supporter_sign_in",
       "label": "Sign in as supporter",
       "type": "button",
-      "description": "For Ko-fi and Patreon supporters. Signs this extension out, then opens verification so Apple lossless can be authorized.",
+      "description": "For Ko-fi and Patreon supporters. Signs you out of this extension, then opens verification to unlock Apple Lossless.",
       "action": "signInAsSupporter"
     }
   ],

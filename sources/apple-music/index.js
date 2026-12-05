@@ -1,6 +1,6 @@
 // ============================================
 // Apple Music Extension for Mornye
-// Version: 1.5.6
+// Version: 1.5.7
 //
 // Uses Apple Music's public catalog API (amp-api)
 // to fetch metadata including ISRC. No login required.
@@ -2932,19 +2932,9 @@ function signedJSON(method, path, body, headers) {
   if (typeof session === "undefined" || !session || typeof session.signedFetch !== "function") {
     throw new Error("Mornye 5.3.0 or newer is required");
   }
-  var started = Date.now();
   var response = session.signedFetch(method, path, body || null, headers || {});
   if (!response || response.error || response.needsVerification || response.statusCode !== 200) {
-    try {
-      signedFailure(response);
-    } catch (e) {
-      // Names the failing step in the app log; job ids are dropped.
-      log.warn("[AppleMusic] " + method + " " + path.replace(/\/status\/.*$/, "/status") +
-        " failed after " + (Date.now() - started) + " ms: HTTP " + e.status +
-        (e.code ? " " + e.code : "") + (e.retryable ? ", retryable" : ", not retryable") +
-        " (" + e.message + ")");
-      throw e;
-    }
+    signedFailure(response);
   }
   try { return JSON.parse(response.body || "{}"); }
   catch (e) { throw new Error("Apple Music returned an invalid response"); }
@@ -2969,12 +2959,13 @@ function appleDownloadQuality(value) {
 }
 
 var APPLE_JOB_POLL_MS = 750;
+var APPLE_JOB_POLL_MAX_MS = 15000;
 // Time a signed status request may take out of the app's resolution budget.
 var APPLE_REQUEST_RESERVE_MS = 3000;
-var APPLE_JOB_REUSE_MS = 10 * 60 * 1000;
 var APPLE_JOB_ID = /^[A-Za-z0-9_-]{16,80}$/;
-var APPLE_STATUS_RETRIES = 4;
-var APPLE_STATUS_RETRY_MAX_MS = 10000;
+var APPLE_PENDING_JOBS_KEY = "am_pending_jobs_v1";
+var APPLE_PENDING_JOB_TTL_MS = 60 * 60 * 1000;
+var APPLE_PENDING_JOB_LIMIT = 32;
 
 function appleResolutionRemainingMs() {
   if (typeof utils === "undefined" || !utils || typeof utils.getResolutionRemainingMs !== "function") {
@@ -2992,26 +2983,61 @@ function appleStillPreparing() {
 }
 
 function appleJobKey(trackID, quality) {
-  return "am_job:" + trackID + ":" + quality.codec;
+  return String(trackID) + ":" + quality.codec;
 }
 
-// A job that outlives one attempt is picked up again by the next one.
-function savedAppleJob(trackID, quality) {
+// Unfinished jobs by track and codec, so the next attempt can pick one up.
+function pendingAppleJobs() {
+  var jobs = {};
   try {
-    var saved = JSON.parse(storage.get(appleJobKey(trackID, quality)) || "null");
-    if (saved && APPLE_JOB_ID.test(String(saved.id || "")) &&
-        Date.now() - Number(saved.at || 0) < APPLE_JOB_REUSE_MS) {
-      return String(saved.id);
-    }
+    var parsed = JSON.parse(storage.get(APPLE_PENDING_JOBS_KEY) || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) jobs = parsed;
   } catch (e) {}
-  return "";
+  var now = Date.now();
+  Object.keys(jobs).forEach(function(key) {
+    var job = jobs[key];
+    if (!job || !APPLE_JOB_ID.test(String(job.id || "")) ||
+        now - Number(job.at || 0) > APPLE_PENDING_JOB_TTL_MS) {
+      delete jobs[key];
+    }
+  });
+  return jobs;
+}
+
+function savedAppleJob(trackID, quality) {
+  var jobs = pendingAppleJobs();
+  var key = appleJobKey(trackID, quality);
+  return Object.prototype.hasOwnProperty.call(jobs, key) ? String(jobs[key].id) : "";
 }
 
 function rememberAppleJob(trackID, quality, jobID) {
+  var jobs = pendingAppleJobs();
+  var key = appleJobKey(trackID, quality);
+  if (jobID) {
+    jobs[key] = { id: jobID, at: Date.now() };
+  } else if (Object.prototype.hasOwnProperty.call(jobs, key)) {
+    delete jobs[key];
+  } else {
+    return;
+  }
+  var keys = Object.keys(jobs).sort(function(a, b) {
+    return Number(jobs[b].at || 0) - Number(jobs[a].at || 0);
+  });
+  for (var i = APPLE_PENDING_JOB_LIMIT; i < keys.length; i++) delete jobs[keys[i]];
   try {
-    if (jobID) storage.set(appleJobKey(trackID, quality), JSON.stringify({ id: jobID, at: Date.now() }));
-    else storage.remove(appleJobKey(trackID, quality));
+    storage.set(APPLE_PENDING_JOBS_KEY, JSON.stringify(jobs));
   } catch (e) {}
+}
+
+function appleCancelled(error) {
+  return operationCancelled() || /cancel/i.test(String(error && error.message || ""));
+}
+
+// The server can ask for a longer wait between status polls.
+function appleJobPollDelay(status) {
+  var hinted = Number(status && status.poll_after_ms || 0);
+  if (!isFinite(hinted) || hinted <= 0) return APPLE_JOB_POLL_MS;
+  return Math.max(APPLE_JOB_POLL_MS, Math.min(APPLE_JOB_POLL_MAX_MS, Math.round(hinted)));
 }
 
 function appleTrackURL(trackID, options) {
@@ -3039,18 +3065,17 @@ function validAppleMediaURL(value) {
 }
 
 function waitForAppleJob(jobID, onProgress) {
-  var unavailable = 0;
   for (var attempt = 0; attempt < 400; attempt++) {
     if (operationCancelled()) throw new Error("request cancelled");
     if (appleResolutionRemainingMs() <= APPLE_REQUEST_RESERVE_MS) throw appleStillPreparing();
     var status;
     try {
       status = signedJSON("GET", "/dl/app/status/" + encodeURIComponent(jobID), null, {});
-      unavailable = 0;
     } catch (e) {
       // The gateway marks a brief upstream 5xx on status as safe to repeat.
-      if (!e.retryable || e.needsVerification || ++unavailable > APPLE_STATUS_RETRIES) throw e;
-      var wait = Math.min(APPLE_STATUS_RETRY_MAX_MS, Math.max(1000, e.retryAfterSeconds * 1000));
+      if (!e.retryable || e.needsVerification) throw e;
+      var wait = e.retryAfterSeconds > 0 ? e.retryAfterSeconds * 1000 : 2000;
+      wait = Math.max(APPLE_JOB_POLL_MS, Math.min(APPLE_JOB_POLL_MAX_MS, wait));
       if (appleResolutionRemainingMs() <= wait + APPLE_REQUEST_RESERVE_MS) throw appleStillPreparing();
       if (!cancellableSleep(wait)) throw new Error("request cancelled");
       continue;
@@ -3070,10 +3095,9 @@ function waitForAppleJob(jobID, onProgress) {
       throw new Error("Apple Music returned an invalid job status");
     }
     if (onProgress) onProgress(Math.min(75, 4 + Math.floor(attempt / 6)));
-    if (appleResolutionRemainingMs() <= APPLE_JOB_POLL_MS + APPLE_REQUEST_RESERVE_MS) {
-      throw appleStillPreparing();
-    }
-    if (!cancellableSleep(APPLE_JOB_POLL_MS)) throw new Error("request cancelled");
+    var delay = appleJobPollDelay(status);
+    if (appleResolutionRemainingMs() <= delay + APPLE_REQUEST_RESERVE_MS) throw appleStillPreparing();
+    if (!cancellableSleep(delay)) throw new Error("request cancelled");
   }
   var timeout = new Error("Apple Music download timed out");
   timeout.code = "APPLE_PROVIDER_TIMEOUT";
@@ -3081,17 +3105,32 @@ function waitForAppleJob(jobID, onProgress) {
   throw timeout;
 }
 
+// Keeps the job while a later attempt can still finish it.
+function finishAppleJob(trackID, quality, jobID, onProgress) {
+  var completed;
+  try {
+    completed = waitForAppleJob(jobID, onProgress);
+  } catch (e) {
+    if (!e.needsVerification && !e.retryable && !appleCancelled(e)) {
+      rememberAppleJob(trackID, quality, "");
+    }
+    throw e;
+  }
+  rememberAppleJob(trackID, quality, "");
+  if (String(completed.codec || "") !== quality.codec) {
+    throw new Error("Apple Music changed the requested audio format");
+  }
+  return completed;
+}
+
 function resumeAppleJob(trackID, quality, onProgress) {
   var jobID = savedAppleJob(trackID, quality);
   if (!jobID) return null;
   try {
-    var completed = waitForAppleJob(jobID, onProgress);
-    if (String(completed.codec || "") === quality.codec) return completed;
+    return finishAppleJob(trackID, quality, jobID, onProgress);
   } catch (e) {
-    // A retryable failure keeps the job for the next attempt.
-    if (e.needsVerification || e.retryable || operationCancelled()) throw e;
+    if (e.needsVerification || e.retryable || appleCancelled(e)) throw e;
   }
-  rememberAppleJob(trackID, quality, "");
   return null;
 }
 
@@ -3107,14 +3146,10 @@ function appleDownloadDescriptor(trackID, quality, options, onProgress, fresh) {
     resource_hash: utils.sha256("apple:track:" + url.toLowerCase())
   }, {});
   if (!ticket.ticket_id) throw new Error("Apple Music download authorization failed");
-  log.info("[AppleMusic] Requesting " + quality.codec + " for " + url);
-  var started = Date.now();
   var result = signedJSON("POST", "/dl/app/download", {
     url: url,
     codec: quality.codec
   }, { "X-Zarz-Ticket": ticket.ticket_id });
-  log.info("[AppleMusic] Server answered " + (result.delivery || (result.job_id ? "with a job" : "without a job")) +
-    " after " + (Date.now() - started) + " ms");
   if (quality.lossless) {
     if (result.codec !== "alac" || result.requested_codec !== "alac" ||
         result.delivery !== "direct_stream" || !validAppleMediaURL(result.download_url)) {
@@ -3126,13 +3161,7 @@ function appleDownloadDescriptor(trackID, quality, options, onProgress, fresh) {
     throw new Error("Apple Music did not create a download job");
   }
   rememberAppleJob(trackID, quality, String(result.job_id));
-  started = Date.now();
-  var completed = waitForAppleJob(result.job_id, onProgress);
-  log.info("[AppleMusic] Job ready after " + (Date.now() - started) + " ms");
-  if (String(completed.codec || "") !== quality.codec) {
-    throw new Error("Apple Music changed the requested audio format");
-  }
-  return completed;
+  return finishAppleJob(trackID, quality, String(result.job_id), onProgress);
 }
 
 function checkAvailability(isrc, title, artistName, options) {
