@@ -47,10 +47,10 @@
       "id": "apple-music",
       "name": "apple-music",
       "display_name": "Apple Music",
-      "version": "1.5.2",
-      "description": "Apple Music metadata, lyrics, AAC, Dolby, and supporter-only ALAC downloads with guarded matching and native streaming.",
+      "version": "1.5.3",
+      "description": "Apple Music metadata, lyrics, and AAC, Dolby, and supporter ALAC downloads with guarded track matching.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/apple-music.sflx",
-      "sha256": "0f31486f64f949a9a1fabd0fd05006a19e937f90e8e78ee204ad9e19d8acb3db",
+      "sha256": "5b0f39b61b082b4fcfc2f21a3a22a7322f64cecc52f141fc871546ef1e919bb2",
       "category": "download",
       "tags": [
         "apple",

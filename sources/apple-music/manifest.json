@@ -1,8 +1,8 @@
 {
   "name": "apple-music",
   "displayName": "Apple Music",
-  "version": "1.5.2",
-  "description": "Apple Music metadata, lyrics, AAC, Dolby, and supporter-only ALAC downloads with guarded matching and native streaming.",
+  "version": "1.5.3",
+  "description": "Apple Music metadata, lyrics, and AAC, Dolby, and supporter ALAC downloads with guarded track matching.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
     "metadata_provider",
@@ -46,7 +46,7 @@
     {
       "id": "ALAC_LOSSLESS",
       "label": "ALAC Lossless (Supporter)",
-      "description": "Apple Lossless audio for supporters",
+      "description": "Apple Lossless for supporters, AAC otherwise",
       "kind": "lossless"
     },
     {
@@ -164,6 +164,7 @@
       "playlist": "https://music.apple.com/us/playlist/{id}"
     },
     "networkTimeoutSeconds": 120,
+    "downloadOutputExtension": ".m4a",
     "downloadTransfer": {
       "maxAttempts": 2,
       "initialRetryDelayMs": 500,
