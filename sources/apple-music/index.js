@@ -1,6 +1,6 @@
 // ============================================
 // Apple Music Extension for Mornye
-// Version: 1.5.4
+// Version: 1.5.5
 //
 // Uses Apple Music's public catalog API (amp-api)
 // to fetch metadata including ISRC. No login required.
@@ -2963,6 +2963,8 @@ var APPLE_JOB_POLL_MS = 750;
 var APPLE_REQUEST_RESERVE_MS = 3000;
 var APPLE_JOB_REUSE_MS = 10 * 60 * 1000;
 var APPLE_JOB_ID = /^[A-Za-z0-9_-]{16,80}$/;
+var APPLE_STATUS_RETRIES = 4;
+var APPLE_STATUS_RETRY_MAX_MS = 10000;
 
 function appleResolutionRemainingMs() {
   if (typeof utils === "undefined" || !utils || typeof utils.getResolutionRemainingMs !== "function") {
@@ -3027,10 +3029,22 @@ function validAppleMediaURL(value) {
 }
 
 function waitForAppleJob(jobID, onProgress) {
+  var unavailable = 0;
   for (var attempt = 0; attempt < 400; attempt++) {
     if (operationCancelled()) throw new Error("request cancelled");
     if (appleResolutionRemainingMs() <= APPLE_REQUEST_RESERVE_MS) throw appleStillPreparing();
-    var status = signedJSON("GET", "/dl/app/status/" + encodeURIComponent(jobID), null, {});
+    var status;
+    try {
+      status = signedJSON("GET", "/dl/app/status/" + encodeURIComponent(jobID), null, {});
+      unavailable = 0;
+    } catch (e) {
+      // The gateway marks a brief upstream 5xx on status as safe to repeat.
+      if (!e.retryable || e.needsVerification || ++unavailable > APPLE_STATUS_RETRIES) throw e;
+      var wait = Math.min(APPLE_STATUS_RETRY_MAX_MS, Math.max(1000, e.retryAfterSeconds * 1000));
+      if (appleResolutionRemainingMs() <= wait + APPLE_REQUEST_RESERVE_MS) throw appleStillPreparing();
+      if (!cancellableSleep(wait)) throw new Error("request cancelled");
+      continue;
+    }
     if (status.status === "completed") {
       if (!validAppleMediaURL(status.download_url)) {
         throw new Error("Apple Music returned an invalid media address");
@@ -3064,7 +3078,8 @@ function resumeAppleJob(trackID, quality, onProgress) {
     var completed = waitForAppleJob(jobID, onProgress);
     if (String(completed.codec || "") === quality.codec) return completed;
   } catch (e) {
-    if (e.needsVerification || e.code === "APPLE_STILL_PREPARING" || operationCancelled()) throw e;
+    // A retryable failure keeps the job for the next attempt.
+    if (e.needsVerification || e.retryable || operationCancelled()) throw e;
   }
   rememberAppleJob(trackID, quality, "");
   return null;

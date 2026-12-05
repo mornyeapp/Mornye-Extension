@@ -1,7 +1,7 @@
 {
   "name": "apple-music",
   "displayName": "Apple Music",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "Apple Music metadata, lyrics, and AAC, Dolby, and supporter ALAC downloads with guarded track matching.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
