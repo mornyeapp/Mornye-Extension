@@ -1,6 +1,6 @@
 // ============================================
 // Apple Music Extension for Mornye
-// Version: 1.5.5
+// Version: 1.5.6
 //
 // Uses Apple Music's public catalog API (amp-api)
 // to fetch metadata including ISRC. No login required.
@@ -2932,9 +2932,19 @@ function signedJSON(method, path, body, headers) {
   if (typeof session === "undefined" || !session || typeof session.signedFetch !== "function") {
     throw new Error("Mornye 5.3.0 or newer is required");
   }
+  var started = Date.now();
   var response = session.signedFetch(method, path, body || null, headers || {});
   if (!response || response.error || response.needsVerification || response.statusCode !== 200) {
-    signedFailure(response);
+    try {
+      signedFailure(response);
+    } catch (e) {
+      // Names the failing step in the app log; job ids are dropped.
+      log.warn("[AppleMusic] " + method + " " + path.replace(/\/status\/.*$/, "/status") +
+        " failed after " + (Date.now() - started) + " ms: HTTP " + e.status +
+        (e.code ? " " + e.code : "") + (e.retryable ? ", retryable" : ", not retryable") +
+        " (" + e.message + ")");
+      throw e;
+    }
   }
   try { return JSON.parse(response.body || "{}"); }
   catch (e) { throw new Error("Apple Music returned an invalid response"); }
@@ -3097,10 +3107,14 @@ function appleDownloadDescriptor(trackID, quality, options, onProgress, fresh) {
     resource_hash: utils.sha256("apple:track:" + url.toLowerCase())
   }, {});
   if (!ticket.ticket_id) throw new Error("Apple Music download authorization failed");
+  log.info("[AppleMusic] Requesting " + quality.codec + " for " + url);
+  var started = Date.now();
   var result = signedJSON("POST", "/dl/app/download", {
     url: url,
     codec: quality.codec
   }, { "X-Zarz-Ticket": ticket.ticket_id });
+  log.info("[AppleMusic] Server answered " + (result.delivery || (result.job_id ? "with a job" : "without a job")) +
+    " after " + (Date.now() - started) + " ms");
   if (quality.lossless) {
     if (result.codec !== "alac" || result.requested_codec !== "alac" ||
         result.delivery !== "direct_stream" || !validAppleMediaURL(result.download_url)) {
@@ -3112,7 +3126,9 @@ function appleDownloadDescriptor(trackID, quality, options, onProgress, fresh) {
     throw new Error("Apple Music did not create a download job");
   }
   rememberAppleJob(trackID, quality, String(result.job_id));
+  started = Date.now();
   var completed = waitForAppleJob(result.job_id, onProgress);
+  log.info("[AppleMusic] Job ready after " + (Date.now() - started) + " ms");
   if (String(completed.codec || "") !== quality.codec) {
     throw new Error("Apple Music changed the requested audio format");
   }
