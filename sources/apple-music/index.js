@@ -1,6 +1,6 @@
 // ============================================
 // Apple Music Extension for Mornye
-// Version: 1.5.3
+// Version: 1.5.4
 //
 // Uses Apple Music's public catalog API (amp-api)
 // to fetch metadata including ISRC. No login required.

@@ -1,7 +1,7 @@
 {
   "name": "apple-music",
   "displayName": "Apple Music",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "description": "Apple Music metadata, lyrics, and AAC, Dolby, and supporter ALAC downloads with guarded track matching.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
@@ -72,9 +72,8 @@
     {
       "id": "zarz-api",
       "label": "Zarz API",
-      "url": "https://api.zarz.moe/v1/health",
+      "url": "https://api.zarz.moe/v2/health",
       "method": "GET",
-      "serviceKey": "apple",
       "timeoutMs": 4000,
       "cacheTtlSeconds": 60,
       "required": true
