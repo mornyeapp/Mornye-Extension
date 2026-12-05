@@ -1,36 +1,85 @@
 {
   "name": "apple-music",
   "displayName": "Apple Music",
-  "version": "1.4.17",
-  "description": "Apple Music metadata and lyrics provider for Mornye with guarded track matching, bounded caching, resilient requests, and complete release metadata.",
+  "version": "1.5.2",
+  "description": "Apple Music metadata, lyrics, AAC, Dolby, and supporter-only ALAC downloads with guarded matching and native streaming.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
     "metadata_provider",
-    "lyrics_provider"
+    "lyrics_provider",
+    "download_provider"
   ],
-  "minAppVersion": "4.2.3",
-  "skipMetadataEnrichment": false,
-  "capabilities": {
-    "homeFeed": true,
-    "homeFeedRegionSetting": "storefront",
-    "relatedTracks": true,
-    "browseCategories": false,
-    "shareUrlTemplates": {
-      "track": "https://music.apple.com/us/song/{id}",
-      "album": "https://music.apple.com/us/album/{id}",
-      "artist": "https://music.apple.com/us/artist/{id}",
-      "playlist": "https://music.apple.com/us/playlist/{id}"
-    },
-    "networkTimeoutSeconds": 15
+  "minAppVersion": "5.3.0",
+  "requiredRuntimeFeatures": [
+    "signedSession@3",
+    "sessionGrant@1",
+    "preparedContext@1"
+  ],
+  "signedSession": {
+    "namespace": "zarz-v2",
+    "baseUrl": "https://api.zarz.moe/v2",
+    "appVersion": "apple-music@1.5.1",
+    "platform": "extension",
+    "schemeLabel": "ZARZ-HMAC-V1",
+    "headerPrefix": "X-Zarz-",
+    "timeWindowSeconds": 300,
+    "endpoints": {
+      "bootstrap": "/bootstrap",
+      "challenge": "/challenge",
+      "exchange": "/session/exchange",
+      "refresh": "/session/refresh"
+    }
   },
+  "skipMetadataEnrichment": false,
   "permissions": {
     "network": [
+      "api.zarz.moe",
+      "media.zarz.moe",
       "music.apple.com",
       "amp-api.music.apple.com",
       "*.mzstatic.com"
     ],
-    "storage": true
+    "storage": true,
+    "file": true
   },
+  "qualityOptions": [
+    {
+      "id": "ALAC_LOSSLESS",
+      "label": "ALAC Lossless (Supporter)",
+      "description": "Apple Lossless audio for supporters",
+      "kind": "lossless"
+    },
+    {
+      "id": "DOLBY_ATMOS",
+      "label": "Dolby Atmos",
+      "description": "Dolby Atmos spatial audio",
+      "kind": "spatial"
+    },
+    {
+      "id": "DOLBY_DIGITAL",
+      "label": "Dolby Digital (AC-3)",
+      "description": "Dolby Digital surround sound (AC-3)",
+      "kind": "spatial"
+    },
+    {
+      "id": "AAC_256",
+      "label": "AAC 256kbps",
+      "description": "AAC audio at 256kbps",
+      "kind": "lossy"
+    }
+  ],
+  "serviceHealth": [
+    {
+      "id": "zarz-api",
+      "label": "Zarz API",
+      "url": "https://api.zarz.moe/v1/health",
+      "method": "GET",
+      "serviceKey": "apple",
+      "timeoutMs": 4000,
+      "cacheTtlSeconds": 60,
+      "required": true
+    }
+  ],
   "searchBehavior": {
     "enabled": true,
     "placeholder": "Search Apple Music...",
@@ -94,6 +143,35 @@
       "type": "string",
       "default": "",
       "description": "Language code for romanized pronunciation (e.g. ja-Latn for romaji, ko-Latn for Korean). Leave empty to disable."
+    },
+    {
+      "key": "supporter_sign_in",
+      "label": "Sign in as supporter",
+      "type": "button",
+      "description": "For Ko-fi and Patreon supporters. Signs this extension out, then opens verification so Apple lossless can be authorized.",
+      "action": "signInAsSupporter"
     }
-  ]
+  ],
+  "capabilities": {
+    "homeFeed": true,
+    "homeFeedRegionSetting": "storefront",
+    "relatedTracks": true,
+    "browseCategories": false,
+    "shareUrlTemplates": {
+      "track": "https://music.apple.com/us/song/{id}",
+      "album": "https://music.apple.com/us/album/{id}",
+      "artist": "https://music.apple.com/us/artist/{id}",
+      "playlist": "https://music.apple.com/us/playlist/{id}"
+    },
+    "networkTimeoutSeconds": 120,
+    "downloadTransfer": {
+      "maxAttempts": 2,
+      "initialRetryDelayMs": 500,
+      "maxRetryDelayMs": 2000,
+      "resumePolicy": "validated",
+      "persistentCheckpoint": true,
+      "refreshStreamOnStatus": [401, 403, 404, 410],
+      "maxConcurrentDownloads": 2
+    }
+  }
 }

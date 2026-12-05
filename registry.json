@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-11-28T00:00:00Z",
+  "updated_at": "2026-12-05T00:00:00Z",
   "extensions": [
     {
       "id": "spotify-web",
@@ -45,20 +45,21 @@
       "id": "apple-music",
       "name": "apple-music",
       "display_name": "Apple Music",
-      "version": "1.4.17",
-      "description": "Apple Music metadata and lyrics provider for Mornye with guarded track matching, bounded caching, resilient requests, and complete release metadata.",
+      "version": "1.5.2",
+      "description": "Apple Music metadata, lyrics, AAC, Dolby, and supporter-only ALAC downloads with guarded matching and native streaming.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/apple-music.sflx",
-      "sha256": "851a498c3030def53dc98af03aff772974f1338f1964ffa367c07cce8c73af07",
-      "category": "integration",
+      "sha256": "0f31486f64f949a9a1fabd0fd05006a19e937f90e8e78ee204ad9e19d8acb3db",
+      "category": "download",
       "tags": [
         "apple",
+        "download",
         "metadata",
         "lyrics",
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-11-06T00:00:00Z",
-      "min_app_version": "4.2.3"
+      "updated_at": "2026-12-05T00:00:00Z",
+      "min_app_version": "5.3.0"
     },
     {
       "id": "soundcloud",

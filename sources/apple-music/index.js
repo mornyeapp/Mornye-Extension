@@ -1,6 +1,6 @@
 // ============================================
 // Apple Music Extension for Mornye
-// Version: 1.4.16
+// Version: 1.5.2
 //
 // Uses Apple Music's public catalog API (amp-api)
 // to fetch metadata including ISRC. No login required.
@@ -2895,6 +2895,276 @@ function getHomeFeed() {
 }
 
 // ============================================
+// DOWNLOAD PROVIDER
+// ============================================
+
+function downloadTrackID(value) {
+  var raw = String(value && value.id !== undefined ? value.id : value || "").trim();
+  var prefixed = raw.match(/^apple-music:(\d+)$/i);
+  if (prefixed) return prefixed[1];
+  if (/^\d+$/.test(raw)) return raw;
+  var parsed = parseAppleMusicURL(raw);
+  if (parsed && parsed.type === "track" && /^\d+$/.test(String(parsed.id || ""))) {
+    return String(parsed.id);
+  }
+  throw new Error("Invalid Apple Music track ID");
+}
+
+function signedFailure(response) {
+  response = response || {};
+  var data = {};
+  try { data = JSON.parse(response.body || "{}"); } catch (e) {}
+  var verify = response.needsVerification || data.code === "VERIFICATION_REQUIRED";
+  var message = verify ? "Verification required" :
+    data.error || response.error || "Apple Music request failed";
+  var error = new Error(message);
+  error.needsVerification = !!verify;
+  error.code = String(data.code || response.code || "");
+  error.status = Number(response.statusCode || response.status || 0);
+  error.retryable = !!(data.retryable || response.retryable);
+  error.retryAfterSeconds = Math.max(0, Number(
+    data.retry_after_seconds || response.retryAfterSeconds || 0
+  ));
+  throw error;
+}
+
+function signedJSON(method, path, body, headers) {
+  if (typeof session === "undefined" || !session || typeof session.signedFetch !== "function") {
+    throw new Error("Mornye 5.3.0 or newer is required");
+  }
+  var response = session.signedFetch(method, path, body || null, headers || {});
+  if (!response || response.error || response.needsVerification || response.statusCode !== 200) {
+    signedFailure(response);
+  }
+  try { return JSON.parse(response.body || "{}"); }
+  catch (e) { throw new Error("Apple Music returned an invalid response"); }
+}
+
+function appleDownloadQuality(value) {
+  var quality = String(value || "AAC_256").trim().toUpperCase();
+  if (["ALAC_LOSSLESS", "ALAC", "LOSSLESS", "HI_RES", "HI_RES_LOSSLESS"].indexOf(quality) >= 0) {
+    return { id: "ALAC_LOSSLESS", codec: "alac", lossless: true };
+  }
+  if (["DOLBY_ATMOS", "ATMOS", "DOLBY"].indexOf(quality) >= 0) {
+    return { id: "DOLBY_ATMOS", codec: "atmos", lossless: false };
+  }
+  if (["DOLBY_DIGITAL", "AC3", "AC-3"].indexOf(quality) >= 0) {
+    return { id: "DOLBY_DIGITAL", codec: "ac3", lossless: false };
+  }
+  if (["AAC_256", "AAC", "HIGH", "LOSSY"].indexOf(quality) >= 0) {
+    return { id: "AAC_256", codec: "aac", lossless: false };
+  }
+  throw new Error("Unsupported Apple Music quality");
+}
+
+function appleTrackURL(trackID, options) {
+  var prepared = options && options.preparedContext || {};
+  var track = prepared.track || prepared.formatted_track || prepared.web_metadata || {};
+  var direct = String(
+    track.external_urls || track.url ||
+    track.external_links && track.external_links.apple_music_track || ""
+  ).trim();
+  if (/^https:\/\/music\.apple\.com\//i.test(direct)) return direct;
+  try {
+    var fetched = getTrack(trackID);
+    direct = String(fetched && (
+      fetched.external_urls || fetched.external_links && fetched.external_links.apple_music_track
+    ) || "").trim();
+    if (/^https:\/\/music\.apple\.com\//i.test(direct)) return direct;
+  } catch (e) {}
+  return "https://music.apple.com/" + state.storefront + "/song/" + trackID;
+}
+
+function validAppleMediaURL(value) {
+  return /^https:\/\/(?:api\.zarz\.moe\/v2\/media\/app\/[A-Za-z0-9_-]{16,80}|media\.zarz\.moe\/m\/[a-f0-9]{48})\?token=[A-Za-z0-9_.-]+$/.test(
+    String(value || "")
+  );
+}
+
+function waitForAppleJob(jobID, onProgress) {
+  for (var attempt = 0; attempt < 400; attempt++) {
+    if (operationCancelled()) throw new Error("request cancelled");
+    var status = signedJSON("GET", "/dl/app/status/" + encodeURIComponent(jobID), null, {});
+    if (status.status === "completed") {
+      if (!validAppleMediaURL(status.download_url)) {
+        throw new Error("Apple Music returned an invalid media address");
+      }
+      return status;
+    }
+    if (status.status === "failed") {
+      var failed = new Error(status.error || "Apple Music download could not be completed");
+      failed.code = String(status.error_code || "APPLE_DOWNLOAD_FAILED");
+      throw failed;
+    }
+    if (status.status !== "queued" && status.status !== "downloading") {
+      throw new Error("Apple Music returned an invalid job status");
+    }
+    if (onProgress) onProgress(Math.min(75, 4 + Math.floor(attempt / 6)));
+    if (!cancellableSleep(750)) throw new Error("request cancelled");
+  }
+  var timeout = new Error("Apple Music download timed out");
+  timeout.code = "APPLE_PROVIDER_TIMEOUT";
+  timeout.retryable = true;
+  throw timeout;
+}
+
+function appleDownloadDescriptor(trackID, quality, options, onProgress) {
+  var url = appleTrackURL(trackID, options);
+  var ticket = signedJSON("POST", "/tickets", {
+    capability: "download_ticket",
+    provider: "app",
+    resource_hash: utils.sha256("apple:track:" + url.toLowerCase())
+  }, {});
+  if (!ticket.ticket_id) throw new Error("Apple Music download authorization failed");
+  var result = signedJSON("POST", "/dl/app/download", {
+    url: url,
+    codec: quality.codec
+  }, { "X-Zarz-Ticket": ticket.ticket_id });
+  if (quality.lossless) {
+    if (result.codec !== "alac" || result.requested_codec !== "alac" ||
+        result.delivery !== "direct_stream" || !validAppleMediaURL(result.download_url)) {
+      throw new Error("Apple Music lossless did not return an exact ALAC stream");
+    }
+    return result;
+  }
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(String(result.job_id || ""))) {
+    throw new Error("Apple Music did not create a download job");
+  }
+  var completed = waitForAppleJob(result.job_id, onProgress);
+  if (String(completed.codec || "") !== quality.codec) {
+    throw new Error("Apple Music changed the requested audio format");
+  }
+  return completed;
+}
+
+function checkAvailability(isrc, title, artistName, options) {
+  options = options || {};
+  var direct = directAppleTrackID(options.track || options);
+  if (direct) {
+    return { available: true, track_id: direct, prepared_context: { track: getTrack(direct) } };
+  }
+  var query = ((title || "") + " " + (artistName || "")).trim() || String(isrc || "").trim();
+  if (!query) return { available: false, reason: "No track identity supplied" };
+  try {
+    var match = findBestMatch(
+      searchAppleSongs(query, 12),
+      title,
+      artistName,
+      options.album_name || options.album || "",
+      Number(options.duration_ms || 0),
+      isrc
+    );
+    if (!match || !match.id) return { available: false, reason: "No matching Apple Music recording available" };
+    var formatted = formatSong(match);
+    return {
+      available: true,
+      track_id: String(match.id),
+      prepared_context: { track: formatted }
+    };
+  } catch (e) {
+    return { available: false, reason: e.message || String(e) };
+  }
+}
+
+function download(trackValue, qualityValue, outputPath, onProgress, options) {
+  try {
+    var trackID = downloadTrackID(trackValue);
+    var quality = appleDownloadQuality(qualityValue);
+    if (onProgress) onProgress(2);
+    var descriptor = appleDownloadDescriptor(trackID, quality, options || {}, onProgress);
+    var path = String(outputPath || "");
+    if (!path) throw new Error("Download destination required");
+    var slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+    var dot = path.lastIndexOf(".");
+    path = (dot > slash ? path.slice(0, dot) : path) + ".m4a";
+    var transfer = file.download(descriptor.download_url, path, {
+      headers: {
+        "User-Agent": typeof utils.appUserAgent === "function" ? utils.appUserAgent() : "Mornye/5.3.0"
+      },
+      resume: !quality.lossless,
+      persistentCheckpoint: !quality.lossless,
+      maxAttempts: quality.lossless ? 1 : 2,
+      trackItemBytes: true,
+      onProgress: function (done, total) {
+        if (onProgress && total > 0) onProgress(Math.min(99, 76 + Math.floor(done * 23 / total)));
+      }
+    });
+    if (!transfer || !transfer.success) {
+      return {
+        success: false,
+        error_message: transfer && transfer.error || "Apple Music transfer failed",
+        error_type: transfer && transfer.error_type || "network_error",
+        retry_after_seconds: Number(transfer && transfer.retry_after_seconds) || 0
+      };
+    }
+    var metadata = options && options.preparedContext && (
+      options.preparedContext.track || options.preparedContext.formatted_track
+    ) || getTrack(trackID) || {};
+    if (onProgress) onProgress(100);
+    return Object.assign({}, metadata, {
+      success: true,
+      file_path: transfer.path || path,
+      title: metadata.name || "",
+      artist: metadata.artists || "",
+      album: metadata.album_name || "",
+      audio_codec: quality.codec,
+      actual_container: "m4a",
+      actual_extension: ".m4a",
+      output_extension: ".m4a",
+      requires_container_conversion: false
+    });
+  } catch (e) {
+    return {
+      success: false,
+      error_message: e.message || String(e),
+      error_type: e.needsVerification ? "verification_required" :
+        e.code === "SUPPORTER_REQUIRED" ? "supporter_required" :
+        e.status === 429 ? "rate_limited" :
+        e.code === "APPLE_CODEC_UNAVAILABLE" ? "quality_unavailable" :
+        e.retryable || e.status === 503 ? "api_error" :
+        String(e.message || e).toLowerCase().indexOf("cancel") >= 0 ? "cancelled" : "runtime_error",
+      retry_after_seconds: Number(e.retryAfterSeconds || 0)
+    };
+  }
+}
+
+function supporterAuthURL(url) {
+  var text = String(url || "");
+  if (!text || /[?&]supporter=1(?:&|#|$)/.test(text)) return text;
+  var hash = text.indexOf("#");
+  var base = hash >= 0 ? text.slice(0, hash) : text;
+  return base + (base.indexOf("?") >= 0 ? "&" : "?") + "supporter=1" +
+    (hash >= 0 ? text.slice(hash) : "");
+}
+
+function signInAsSupporter() {
+  if (typeof session === "undefined" || !session ||
+      typeof session.clear !== "function" || typeof session.signedFetch !== "function") {
+    return { success: false, error: "Update Mornye to sign in as a supporter" };
+  }
+  var cleared = session.clear();
+  if (cleared && cleared.success === false) {
+    return { success: false, error: cleared.error || "Could not start supporter sign-in" };
+  }
+  var response = session.signedFetch("GET", "/session/refresh", null, {}) || {};
+  var url = String(response.open_auth_url || response.auth_url || "");
+  if (response.needsVerification && url) {
+    return {
+      success: true,
+      open_auth_url: supporterAuthURL(url),
+      message: "Enter your Ko-fi or Patreon email on the page that opens"
+    };
+  }
+  if (response.needsVerification) {
+    return { success: false, error: "Could not start verification. Check your connection and try again." };
+  }
+  return {
+    success: true,
+    message: "You have standard access for now. Supporter sign-in opens the next time Mornye asks you to verify."
+  };
+}
+
+// ============================================
 // REGISTER EXTENSION
 // ============================================
 
@@ -2912,7 +3182,13 @@ registerExtension({
   getRelatedTracks: getRelatedTracks,
   searchTracks: searchTracks,
   enrichTrack: enrichTrack,
-  fetchLyrics: fetchLyrics
+  fetchLyrics: fetchLyrics,
+  completeGrant: function (grant) {
+    return arguments.length ? session.completeGrant(grant) : session.completeGrant();
+  },
+  signInAsSupporter: signInAsSupporter,
+  checkAvailability: checkAvailability,
+  download: download
 });
 
 log.info("Apple Music Extension loaded!");
