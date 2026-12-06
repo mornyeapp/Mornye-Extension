@@ -3210,7 +3210,7 @@ function transferAppleMedia(descriptor, path, quality, onProgress) {
   }) || {};
 }
 
-// Without supporter access, a lossless request gets AAC 256 instead.
+// A lossless request the server refuses as supporter-only gets AAC 256 instead.
 function resolveAppleDownload(trackID, quality, options, onProgress, fresh) {
   try {
     return { quality: quality, descriptor: appleDownloadDescriptor(trackID, quality, options, onProgress, fresh) };
@@ -3327,42 +3327,6 @@ function download(trackValue, qualityValue, outputPath, onProgress, options) {
   }
 }
 
-function supporterAuthURL(url) {
-  var text = String(url || "");
-  if (!text || /[?&]supporter=1(?:&|#|$)/.test(text)) return text;
-  var hash = text.indexOf("#");
-  var base = hash >= 0 ? text.slice(0, hash) : text;
-  return base + (base.indexOf("?") >= 0 ? "&" : "?") + "supporter=1" +
-    (hash >= 0 ? text.slice(hash) : "");
-}
-
-function signInAsSupporter() {
-  if (typeof session === "undefined" || !session ||
-      typeof session.clear !== "function" || typeof session.signedFetch !== "function") {
-    return { success: false, error: "Update Mornye to sign in as a supporter" };
-  }
-  var cleared = session.clear();
-  if (cleared && cleared.success === false) {
-    return { success: false, error: cleared.error || "Could not start supporter sign-in" };
-  }
-  var response = session.signedFetch("GET", "/session/refresh", null, {}) || {};
-  var url = String(response.open_auth_url || response.auth_url || "");
-  if (response.needsVerification && url) {
-    return {
-      success: true,
-      open_auth_url: supporterAuthURL(url),
-      message: "Enter your Ko-fi or Patreon email on the page that opens"
-    };
-  }
-  if (response.needsVerification) {
-    return { success: false, error: "Could not start verification. Check your connection and try again." };
-  }
-  return {
-    success: true,
-    message: "You have standard access for now. Supporter sign-in opens the next time Mornye asks you to verify."
-  };
-}
-
 // ============================================
 // REGISTER EXTENSION
 // ============================================
@@ -3385,7 +3349,6 @@ registerExtension({
   completeGrant: function (grant) {
     return arguments.length ? session.completeGrant(grant) : session.completeGrant();
   },
-  signInAsSupporter: signInAsSupporter,
   checkAvailability: checkAvailability,
   download: download
 });

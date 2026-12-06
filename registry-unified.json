@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-05T00:00:00Z",
+  "updated_at": "2026-12-06T00:00:00Z",
   "extensions": [
     {
       "id": "spotify-web",
@@ -47,10 +47,10 @@
       "id": "apple-music",
       "name": "apple-music",
       "display_name": "Apple Music",
-      "version": "1.5.7",
+      "version": "1.5.8",
       "description": "Apple Music search, metadata and lyrics, with lossless, Dolby and AAC downloads.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/apple-music.sflx",
-      "sha256": "ef116984a028ae38dffbdda5813b0529fe9129e8c6b3e2b4f4d81af206104207",
+      "sha256": "fe0b653e82746592b09e95fec868abb20e0d41ed46b31ef439023cfdd84a5fa4",
       "category": "download",
       "tags": [
         "apple",
@@ -60,7 +60,7 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-05T00:00:00Z",
+      "updated_at": "2026-12-06T00:00:00Z",
       "min_app_version": "5.3.0",
       "runtime": "javascript"
     },

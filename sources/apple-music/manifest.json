@@ -1,7 +1,7 @@
 {
   "name": "apple-music",
   "displayName": "Apple Music",
-  "version": "1.5.7",
+  "version": "1.5.8",
   "description": "Apple Music search, metadata and lyrics, with lossless, Dolby and AAC downloads.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
@@ -45,8 +45,8 @@
   "qualityOptions": [
     {
       "id": "ALAC_LOSSLESS",
-      "label": "ALAC Lossless (Alpha)",
-      "description": "Apple Lossless for supporters, still in early testing",
+      "label": "ALAC Lossless (Beta)",
+      "description": "Apple Lossless, still in testing",
       "kind": "lossless"
     },
     {
@@ -142,13 +142,6 @@
       "type": "string",
       "default": "",
       "description": "Language code for romanized pronunciation (e.g. ja-Latn for romaji, ko-Latn for Korean). Leave empty to disable."
-    },
-    {
-      "key": "supporter_sign_in",
-      "label": "Sign in as supporter",
-      "type": "button",
-      "description": "For Ko-fi and Patreon supporters. Signs you out of this extension, then opens verification to unlock Apple Lossless.",
-      "action": "signInAsSupporter"
     }
   ],
   "capabilities": {
