@@ -600,6 +600,9 @@ function parseSpotifyURL(url) {
   if (url.startsWith("spotify:")) {
     const parts = url.split(":").filter(Boolean);
     if (parts.length === 3) {
+      if (/^spotify:show:[A-Za-z0-9]{22}$/.test(url)) {
+        return { type: "show", id: parts[2] };
+      }
       if (["track", "album", "playlist", "artist"].indexOf(parts[1]) !== -1) {
         return { type: parts[1], id: parts[2] };
       }
@@ -645,6 +648,9 @@ function parseSpotifyURL(url) {
   }
 
   if (parts.length === 2) {
+    if (parts[0] === "show" && /^[A-Za-z0-9]{22}$/.test(parts[1])) {
+      return { type: "show", id: parts[1] };
+    }
     if (parts[0] === "s") {
       return { type: "short", id: parts[1] };
     }
@@ -677,7 +683,7 @@ function parseSpotifyResolutionResponse(response) {
     /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:url["']/i,
     /<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i,
     /<link[^>]+href=["']([^"']+)["'][^>]+rel=["']canonical["']/i,
-    /https?:\/\/(?:open|play)\.spotify\.com\/(?:intl-[^/"']+\/)?(?:track|album|playlist|artist)\/[A-Za-z0-9]+/i,
+    /https?:\/\/(?:open|play)\.spotify\.com\/(?:intl-[^/"']+\/)?(?:track|album|playlist|artist|show)\/[A-Za-z0-9]+/i,
   ];
 
   for (let i = 0; i < metadataPatterns.length; i++) {
@@ -2660,6 +2666,66 @@ function customSearch(searchQuery, options) {
   }
 }
 
+function spotifyPodcastSeries(html) {
+  const scripts = /<script\b[^>]*\btype\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  while ((match = scripts.exec(html))) {
+    let data;
+    try {
+      data = JSON.parse(match[1]);
+    } catch (_) {
+      continue;
+    }
+    const nodes = Array.isArray(data) ? data : (data && data["@graph"]) || [data];
+    if (!Array.isArray(nodes)) continue;
+    const show = nodes.find(node => node && node["@type"] === "PodcastSeries" &&
+      typeof node.name === "string" && node.name.trim());
+    if (show) return show;
+  }
+  throw new Error("Spotify did not return podcast metadata");
+}
+
+function podcastShowLink(id) {
+  const page = "https://open.spotify.com/show/" + id;
+  const response = http.get(page, { Accept: "text/html" });
+  if (!response || response.statusCode !== 200) {
+    throw new Error("Could not load the Spotify show page");
+  }
+  const show = spotifyPodcastSeries(response.body || "");
+  const title = show.name.trim();
+  const external = { success: true, type: "podcast_website", id: page, name: title };
+  const asFeed = url => ({ success: true, type: "podcast", id: url, name: title });
+  const isWebUrl = value => typeof value === "string" && /^https?:\/\/[^/\s?#]+(?:[/?#][^\s]*)?$/i.test(value);
+  const advertised = typeof show.webFeed === "string"
+    ? show.webFeed : show.webFeed && (show.webFeed.url || show.webFeed["@id"]);
+  if (isWebUrl(advertised)) return asFeed(advertised);
+
+  const normalize = value => typeof value === "string" ? value.trim().toLowerCase().replace(/\s+/g, " ") : "";
+  const authorName = person => typeof person === "string" ? person : person && person.name;
+  const author = normalize(authorName(show.author) || authorName(show.publisher));
+  if (!author) return external;
+  const normalizedTitle = normalize(title);
+  const region = /[-_]([a-z]{2})$/i.exec(show.inLanguage || "");
+  const country = region ? region[1].toLowerCase() : "us";
+  for (const store of country === "us" ? ["us"] : [country, "us"]) {
+    const directory = http.get("https://itunes.apple.com/search?media=podcast&entity=podcast&limit=30&country=" +
+      store + "&term=" + encodeURIComponent(title), { Accept: "application/json" });
+    if (!directory || directory.statusCode !== 200) throw new Error("Podcast directory lookup failed");
+    const results = JSON.parse(directory.body).results;
+    if (!Array.isArray(results)) throw new Error("Invalid podcast directory response");
+    const feeds = new Set();
+    for (const row of results) {
+      if (row && isWebUrl(row.feedUrl) && normalize(row.collectionName || row.trackName) === normalizedTitle &&
+          normalize(row.artistName) === author) {
+        feeds.add(row.feedUrl);
+      }
+    }
+    if (feeds.size === 1) return asFeed(feeds.values().next().value);
+    if (feeds.size > 1) return external;
+  }
+  return external;
+}
+
 function handleURL(url) {
   log.info("Handling URL:", url);
 
@@ -2681,6 +2747,9 @@ function handleURL(url) {
     let result;
 
     switch (parsed.type) {
+      case "show":
+        return podcastShowLink(parsed.id);
+
       case "track":
         result = fetchTrack(parsed.id);
         return {
@@ -2747,6 +2816,7 @@ function handleURL(url) {
     }
   } catch (e) {
     log.error("URL handling failed:", e.message);
+    if (parsed.type === "show") throw e;
     return {
       success: false,
       error: e.message || "Failed to fetch metadata",

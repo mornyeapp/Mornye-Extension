@@ -1,7 +1,7 @@
 {
   "name": "spotify-web",
   "displayName": "Spotify Web",
-  "version": "1.10.6",
+  "version": "1.10.7",
   "description": "Spotify metadata provider for SpotiFLAC Mobile with complete native release, disc, catalog ID, credits, and artwork metadata plus guarded genre enrichment.",
   "homepage": "https://github.com/zarzet/spotify-web",
   "type": [
@@ -25,6 +25,7 @@
       "*.spotify.com",
       "api-partner.spotify.com",
       "clienttoken.spotify.com",
+      "itunes.apple.com",
       "i.scdn.co",
       "*.scdn.co",
       "api.deezer.com"
