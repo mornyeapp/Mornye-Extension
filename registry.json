@@ -150,7 +150,7 @@
       "version": "1.2.18",
       "description": "TIDAL metadata, search, and download provider for Mornye with complete release, credits, explicit, and disc metadata from TIDAL Web.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/tidal-web.sflx",
-      "icon_url" : ""
+      "icon_url" : "https://github.com/cyberpunkmegithub/Mornye-Extension-submit/blob/main/icons/tidal_macos_bigsur_icon_189641.png",
       "sha256": "54f843f81b7b4f912540975c52550c8f65d4a644154724cffef798147ca19d02",
       "category": "download",
       "tags": [
