@@ -24,7 +24,7 @@ var CONFIG = {
   mirrorBaseURLs: [],
   preferMirrors: false,
   maxAlbumItems: 1000,
-  maxPlaylistTracks: 500,
+  playlistPageSize: 100,
   pageSize: 50,
   metadataCacheTtlMs: 5 * 60 * 1000,
   searchCacheTtlMs: 60 * 1000,
@@ -2589,18 +2589,21 @@ function getPlaylist(playlistID) {
   try {
     var playlist = fetchPlaylist(playlistID);
     var playlistInfo = formatPlaylistInfo(playlist);
+    if (!playlistInfo) return null;
     var tracks = [];
     var offset = 0;
-    var totalTracks = Number(playlist.numberOfTracks || 0);
+    var totalItems = 0;
 
-    while (offset < CONFIG.maxPlaylistTracks) {
-      var page = fetchPlaylistItemsPage(playlistID, offset, CONFIG.pageSize);
+    while (true) {
+      if (typeof utils !== "undefined" && typeof utils.isRequestCancelled === "function" && utils.isRequestCancelled()) {
+        throw new Error("Playlist request cancelled");
+      }
+      var page = fetchPlaylistItemsPage(playlistID, offset, CONFIG.playlistPageSize);
       var items = page.items || [];
       if (!items.length) break;
 
-      if (!totalTracks && Number(page.totalNumberOfItems || 0) > 0) {
-        totalTracks = Number(page.totalNumberOfItems || 0);
-      }
+      // The offset and item total include videos, unlike numberOfTracks.
+      totalItems = Number(page.totalNumberOfItems) || totalItems;
 
       for (var i = 0; i < items.length; i++) {
         var item = items[i] || {};
@@ -2615,12 +2618,11 @@ function getPlaylist(playlistID) {
         if (formattedTrack) tracks.push(formattedTrack);
       }
 
-      if (offset + items.length >= totalTracks || items.length < CONFIG.pageSize) {
-        break;
-      }
       offset += items.length;
+      if (totalItems > 0 && offset >= totalItems) break;
     }
 
+    if (!playlistInfo.total_tracks) playlistInfo.total_tracks = tracks.length;
     playlistInfo.tracks = tracks;
     return playlistInfo;
   } catch (e) {
