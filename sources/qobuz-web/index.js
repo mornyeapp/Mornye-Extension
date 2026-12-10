@@ -1819,14 +1819,8 @@ function playlistImage(playlist) {
   );
 }
 
-function formatPlaylist(rawPlaylist) {
+function formatPlaylist(rawPlaylist, tracks) {
   if (!rawPlaylist) return null;
-  var tracks = [];
-  var items = rawPlaylist.tracks && rawPlaylist.tracks.items || [];
-  for (var i = 0; i < items.length; i++) {
-    var formattedTrack = formatTrack(items[i]);
-    if (formattedTrack) tracks.push(formattedTrack);
-  }
 
   return {
     id: withPrefix(rawPlaylist.id),
@@ -1835,7 +1829,7 @@ function formatPlaylist(rawPlaylist) {
     description: String(rawPlaylist.description || "").trim(),
     cover_url: playlistImage(rawPlaylist),
     images: playlistImage(rawPlaylist),
-    total_tracks: Number(rawPlaylist.tracks_count || items.length || 0),
+    total_tracks: Number(rawPlaylist.tracks_count || tracks.length),
     external_urls: qobuzPlaylistURL(rawPlaylist),
     tracks: tracks,
     provider_id: "qobuz-web",
@@ -2078,9 +2072,11 @@ function fetchArtistAlbums(artistID) {
   };
 }
 
-function fetchPlaylistRaw(playlistID) {
+function getPlaylist(playlistID) {
   var offset = 0;
-  var combined = null;
+  var playlistInfo = null;
+  var tracks = [];
+  var total = 0;
 
   while (true) {
     if (ensureNotCancelled()) {
@@ -2090,31 +2086,23 @@ function fetchPlaylistRaw(playlistID) {
     var page = fetchPlaylistPage(playlistID, CONFIG.pageSize, offset);
     var pageTracks = page.tracks || {};
     var pageItems = pageTracks.items || [];
+    if (!playlistInfo) playlistInfo = formatPlaylist(page, tracks);
+    if (!pageItems.length) break;
 
-    if (!combined) {
-      combined = page;
-      // Reassign with a fresh tracks object so emptying the accumulator does
-      // not also clear the just-fetched page's items (same reference).
-      combined.tracks = {
-        total: Number(pageTracks.total || 0),
-        offset: 0,
-        limit: CONFIG.pageSize,
-        items: []
-      };
-    }
-
+    // Keep normalized tracks only and advance by the number of raw entries.
+    // The service may return fewer entries than the requested page size.
     for (var i = 0; i < pageItems.length; i++) {
-      combined.tracks.items.push(pageItems[i]);
+      var track = formatTrack(pageItems[i]);
+      if (track) tracks.push(track);
     }
 
-    var total = Number(pageTracks.total || page.tracks_count || 0);
-    if (!pageItems.length || offset + pageItems.length >= total || pageItems.length < CONFIG.pageSize) {
-      break;
-    }
+    total = Number(pageTracks.total) || Number(page.tracks_count) || total;
     offset += pageItems.length;
+    if (total > 0 && offset >= total) break;
   }
 
-  return combined;
+  if (!playlistInfo.total_tracks) playlistInfo.total_tracks = offset;
+  return playlistInfo;
 }
 
 function getTrack(trackID) {
@@ -2128,10 +2116,6 @@ function getAlbum(albumID) {
 function getArtist(artistID) {
   var payload = fetchArtistAlbums(artistID);
   return formatArtist(payload.artist, payload.albums);
-}
-
-function getPlaylist(playlistID) {
-  return formatPlaylist(fetchPlaylistRaw(playlistID));
 }
 
 function extractTrackIDsFromStoreSearchHTML(html) {

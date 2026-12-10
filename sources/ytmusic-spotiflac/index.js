@@ -3904,7 +3904,7 @@ function extractBrowseId(url) {
   }
 }
 
-// Max pages to fetch for continuation (safety limit)
+// Bound generated mixes and other collections that may keep providing pages.
 var MAX_CONTINUATION_PAGES = 50;
 
 // Fetch a single continuation page
@@ -4363,19 +4363,24 @@ function fetchBrowseTracksSync(browseId) {
   if (!result) return null;
   var rawBrowseData = data; // Keep reference for album ID extraction later
 
-  // Follow continuation tokens to fetch ALL tracks (pagination)
+  // Saved playlists are finite and can intentionally repeat songs.
+  var isSavedPlaylist = result.type === "playlist" && /^VL(?!RD)/.test(browseId);
   var continuationToken = result._continuationToken;
   var page = 0;
   var seenTokens = {};
   var seenVideoIds = {};
 
-  // Build set of video IDs from first page to detect duplicates
-  for (var si = 0; si < result.tracks.length; si++) {
-    var tid = result.tracks[si].id || result.tracks[si].track_id;
-    if (tid) seenVideoIds[tid] = true;
+  if (!isSavedPlaylist) {
+    for (var si = 0; si < result.tracks.length; si++) {
+      var tid = result.tracks[si].id || result.tracks[si].track_id;
+      if (tid) seenVideoIds[tid] = true;
+    }
   }
 
-  while (continuationToken && page < MAX_CONTINUATION_PAGES) {
+  while (continuationToken && (isSavedPlaylist || page < MAX_CONTINUATION_PAGES)) {
+    if (typeof utils !== "undefined" && typeof utils.isRequestCancelled === "function" && utils.isRequestCancelled()) {
+      throw new Error("Playlist request cancelled");
+    }
     // Detect infinite loop: same token returned again
     if (seenTokens[continuationToken]) {
       L(
@@ -4393,9 +4398,8 @@ function fetchBrowseTracksSync(browseId) {
     if (!contData) break;
 
     var contResult = parseContinuationResponse(contData);
-    if (!contResult || contResult.tracks.length === 0) break;
+    if (!contResult || (!isSavedPlaylist && contResult.tracks.length === 0)) break;
 
-    // Parse the continuation tracks, skipping duplicates
     var newTracksThisPage = 0;
     for (var i = 0; i < contResult.tracks.length; i++) {
       var node = contResult.tracks[i];
@@ -4405,12 +4409,10 @@ function fetchBrowseTracksSync(browseId) {
         node;
       var parsed = parseItemExtended(possible);
       if (parsed) {
-        // Skip duplicate video IDs
-        var vid = parsed.id;
-        if (vid && seenVideoIds[vid]) {
-          continue;
+        if (!isSavedPlaylist && parsed.id) {
+          if (seenVideoIds[parsed.id]) continue;
+          seenVideoIds[parsed.id] = true;
         }
-        if (vid) seenVideoIds[vid] = true;
 
         applyBrowseCollectionMetadata(
           parsed,
@@ -4438,8 +4440,7 @@ function fetchBrowseTracksSync(browseId) {
       result.tracks.length,
     );
 
-    // If no new unique tracks were added, we've exhausted the playlist
-    if (newTracksThisPage === 0) {
+    if (!isSavedPlaylist && newTracksThisPage === 0) {
       L(
         "info",
         "fetchBrowseTracksSync: no new tracks on page",
