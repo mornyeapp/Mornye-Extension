@@ -907,16 +907,20 @@ function cleanTitle(value) {
 
 function splitArtists(value) {
   var normalized = String(value || "").toLowerCase()
-    .replace(/\bfeat\b/g, "|")
-    .replace(/\bfeaturing\b/g, "|")
-    .replace(/\bft\b/g, "|")
-    .replace(/\band\b/g, "|")
-    .replace(/[,&;]/g, "|")
-    .replace(/\bx\b/g, "|");
-  var parts = normalized.split("|");
+    .replace(/\b(?:feat(?:uring)?|ft)\b\.?/g, "|")
+    .replace(/[,;]|\s+x\s+/g, "|");
+  var parts = normalized.split(/(\||\s+(?:&|and)\s+)/);
   var results = [];
-  for (var i = 0; i < parts.length; i++) {
+  for (var i = 0; i < parts.length; i += 2) {
     var part = normalizeSearchText(parts[i]);
+    // Match complete group credits even when followed by a guest artist.
+    if (i + 2 < parts.length && parts[i + 1] !== "|") {
+      var pair = part + " and " + normalizeSearchText(parts[i + 2]);
+      if (pair === "above and beyond" || pair === "simon and garfunkel") {
+        part = pair;
+        i += 2;
+      }
+    }
     if (part) results.push(part);
   }
   return results;

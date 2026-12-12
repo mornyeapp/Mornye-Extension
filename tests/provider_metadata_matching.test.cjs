@@ -39,6 +39,18 @@ for (const provider of ['qobuz-web', 'tidal-web']) {
     assert.equal(c.artistNamesMatch('Pritam, Mika Singh, Mayur Puri & Bimal Oberoi', 'Pritam, Mika Singh, Bhimal Oberoi'), true);
   });
 
+  test(`${provider}: a band cannot match just half its name`, () => {
+    const band = 'Above & Beyond';
+    assert.deepEqual(Array.from(c.splitArtists(band + ', Zoë Johnston')), ['above and beyond', 'zoe johnston']);
+    assert.deepEqual(Array.from(c.splitArtists('Above, Beyond')), ['above', 'beyond']);
+    assert.equal(c.artistNamesMatch(band, 'Above and Beyond'), true);
+    assert.equal(c.artistNamesMatch(band + ' feat. Guest', band), true);
+    for (const fragment of ['Above', 'Beyond']) {
+      assert.equal(c.artistNamesMatch(band, fragment), false);
+      assert.equal(c.artistNamesMatch(fragment, band + ', Other'), false);
+    }
+  });
+
   test(`${provider}: downloaded metadata preserves duration for host validation`, () => {
     const result = c.applyTrackMetadataToDownloadResult({}, { duration_ms: 234000 });
     assert.equal(result.duration_ms, 234000);

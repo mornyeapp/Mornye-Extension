@@ -24,7 +24,7 @@ var CONFIG = {
 
 // Logged so an exported log names the running package. Kept equal to
 // manifest.json by tests/amazon_session.test.cjs.
-var EXTENSION_VERSION = "2.3.21";
+var EXTENSION_VERSION = "2.3.22";
 
 var USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
@@ -1873,6 +1873,9 @@ function formatAmazonAlbumMetadata(album) {
 function applyAmazonTrackToDownloadResult(result, track) {
   result = result || {};
   track = track || {};
+  if (track.provider_id === "amazon" && Number(track.duration_ms) > 0) {
+    result.duration_ms = Number(track.duration_ms);
+  }
   if (track.name) result.title = track.name;
   if (track.artists) result.artist = track.artists;
   if (track.album_name) result.album = track.album_name;
@@ -3157,9 +3160,10 @@ function availabilityArtistMatches(candidate, expected) {
   var expectedKey = normalizeAvailabilityMatchText(expected);
   if (!expectedKey) return true;
   if (!candidateKey) return false;
-  return candidateKey === expectedKey ||
-    candidateKey.indexOf(expectedKey) >= 0 ||
-    expectedKey.indexOf(candidateKey) >= 0;
+  if (candidateKey === expectedKey) return true;
+  var separator = /\s*[,;]\s*|\s+(?:feat\.?|ft\.?|featuring|with)\s+/i;
+  return normalizeAvailabilityMatchText(String(candidate).split(separator)[0]) ===
+    normalizeAvailabilityMatchText(String(expected).split(separator)[0]);
 }
 
 function stripAvailabilityTitleAnnotations(value) {
@@ -3172,7 +3176,23 @@ function stripAvailabilityTitleAnnotations(value) {
   }).replace(/\s+/g, " ").trim();
 }
 
-function resolveAmazonTrackBySearch(trackName, artistName, durationMs) {
+function amazonDurationMismatch(expected, actual) {
+  return expected > 0 && actual > 0 && Math.abs(expected - actual) > 10000;
+}
+
+function amazonRecordingMatches(track, title, artist, durationMs, isrc) {
+  if (amazonDurationMismatch(durationMs, track.duration_ms)) return false;
+  if (isrc && track.isrc && String(isrc).toUpperCase() !== String(track.isrc).toUpperCase()) return false;
+  if (track.artists && !availabilityArtistMatches(track.artists, artist)) return false;
+  // Some catalogs omit the default mix suffix, but other versions matter.
+  function titleKey(value) {
+    return normalizeAvailabilityMatchText(stripAvailabilityTitleAnnotations(value))
+      .replace(/ original mix$/, "");
+  }
+  return !title || !track.name || titleKey(title) === titleKey(track.name);
+}
+
+function resolveAmazonTrackBySearch(trackName, artistName, durationMs, rejectedASIN, isrc) {
   var strippedTitle = stripAvailabilityTitleAnnotations(trackName);
   var titleKey = normalizeAvailabilityMatchText(strippedTitle);
   if (!titleKey) return null;
@@ -3186,25 +3206,18 @@ function resolveAmazonTrackBySearch(trackName, artistName, durationMs) {
   var artistQuery = (strippedTitle + " " + primaryArtist).trim();
   if (queries.indexOf(artistQuery) < 0) queries.push(artistQuery);
   if (queries.indexOf(strippedTitle) < 0) queries.push(strippedTitle);
-  var expectedDuration = Number(durationMs || 0);
   for (var queryIndex = 0; queryIndex < queries.length; queryIndex++) {
     var results = customSearchSync(queries[queryIndex], { filter: "songs" });
     for (var i = 0; i < results.length; i++) {
       var candidate = results[i] || {};
       if (candidate.item_type !== "track") continue;
-      if (normalizeAvailabilityMatchText(stripAvailabilityTitleAnnotations(candidate.name)) !== titleKey) continue;
-      if (!availabilityArtistMatches(candidate.artists, artistName)) continue;
-
-      var candidateDuration = Number(candidate.duration_ms || 0);
-      if (expectedDuration > 0 && candidateDuration > 0 &&
-          Math.abs(expectedDuration - candidateDuration) > 15000) {
-        continue;
-      }
+      if (!candidate.name || (artistName && !candidate.artists)) continue;
+      if (!amazonRecordingMatches(candidate, trackName, artistName, durationMs, isrc)) continue;
 
       var asin = normalizeASIN(String(candidate.id || ""));
-      if (asin) {
+      if (asin && asin !== rejectedASIN) {
         L("info", "[Amazon] Found exact Amazon track via search:", asin);
-        return asin;
+        return formatAmazonTrackMetadata(candidate, null, 0);
       }
     }
   }
@@ -4056,6 +4069,7 @@ registerExtension({
     L("info", "[Amazon] checkAvailability:", isrc, trackName, artistName);
     var spotifyID = (options && options.spotify_id) ? options.spotify_id : null;
     var deezerID = (options && options.deezer_id) ? options.deezer_id : null;
+    var expectedMs = Number(options && options.duration_ms || 0);
 
     // Cek apakah spotifyID sebenarnya sudah ASIN (dari handleUrl/getAlbum)
     if (spotifyID && ASIN_REGEX.test(spotifyID)) {
@@ -4063,19 +4077,33 @@ registerExtension({
       return {
         available: true,
         track_id: spotifyID,
-        prepared_context: { web_metadata: options && options.track || null }
+        prepared_context: { web_metadata: options && options.track || null, expected_duration_ms: expectedMs }
       };
     }
 
     // Fallback: resolve ASIN via SongLink (untuk track dari sumber lain)
     var amazonURL = resolveAmazonURL(isrc, spotifyID, deezerID);
     var asin = extractResolvedTrackASIN(amazonURL);
+    var catalogTrack = null;
+    var rejectedASIN = null;
+    if (asin && expectedMs > 0) {
+      requireActiveAmazonResolution();
+      try {
+        catalogTrack = getCanonicalCatalogTrack(asin);
+      } catch (error) {
+        if (error && (error.code === "CANCELLED" || error.code === "RESOLUTION_TIMEOUT")) throw error;
+        L("warn", "[Amazon] Could not verify linked track in the catalog:", String(error));
+      }
+      requireActiveAmazonResolution();
+      if (catalogTrack && !amazonRecordingMatches(catalogTrack, trackName, artistName, expectedMs, isrc)) {
+        L("warn", "[Amazon] Linked recording differs from request:", asin, expectedMs, catalogTrack.duration_ms);
+        rejectedASIN = asin;
+        asin = null;
+      }
+    }
     if (!asin) {
-      asin = resolveAmazonTrackBySearch(
-        trackName,
-        artistName,
-        options && options.duration_ms
-      );
+      catalogTrack = resolveAmazonTrackBySearch(trackName, artistName, expectedMs, rejectedASIN, isrc);
+      asin = catalogTrack && normalizeASIN(catalogTrack.id);
     }
     if (!asin) {
       return { available: false, reason: "not_found_on_amazon" };
@@ -4084,7 +4112,7 @@ registerExtension({
     return {
       available: true,
       track_id: asin,
-      prepared_context: { web_metadata: options && options.track || null }
+      prepared_context: { web_metadata: catalogTrack, expected_duration_ms: expectedMs }
     };
   },
 
@@ -4106,6 +4134,7 @@ registerExtension({
     }
 
     var prepared = options && options.preparedContext || {};
+    var expectedMs = Number(prepared.expected_duration_ms || (prepared.host_track && prepared.host_track.duration_ms) || 0);
     var webMetadata = prepared.web_metadata || prepared.host_track || null;
     if (!webMetadata) {
       try {
@@ -4121,6 +4150,9 @@ registerExtension({
     }
 
     var metadataASIN = resolvedAmazonMetadataASIN(webMetadata);
+    if (metadataASIN && amazonDurationMismatch(expectedMs, webMetadata.duration_ms)) {
+      return { success: false, error_type: "not_found", error_message: "Amazon catalog duration differs from requested recording" };
+    }
     if (metadataASIN) asin = metadataASIN;
 
     var codec = qualityToCodec(quality);
@@ -4150,7 +4182,7 @@ registerExtension({
           L("warn", "[Amazon] Catalog lookup after 404 failed:", String(metadataError));
         }
         var resolvedASIN = resolvedAmazonMetadataASIN(resolvedMetadata);
-        if (!resolvedASIN || resolvedASIN === asin) {
+        if (!resolvedASIN || resolvedASIN === asin || amazonDurationMismatch(expectedMs, resolvedMetadata.duration_ms)) {
           L("warn", "[Amazon] Catalog recovery stopped: " + JSON.stringify({
             requested: asin, returned: resolvedMetadata && resolvedMetadata.id || "none",
             validated: resolvedASIN || "none",
@@ -4213,6 +4245,10 @@ registerExtension({
         return { success: false, error_message: "Download API failed for ASIN: " + asin, error_type: "api_error" };
       }
 
+      var mediaDuration = Number(apiResult.meta && (apiResult.meta.duration_ms || apiResult.meta.durationMs) || 0);
+      if (amazonDurationMismatch(expectedMs, mediaDuration)) {
+        return { success: false, error_type: "not_found", error_message: "Amazon audio duration differs from requested recording" };
+      }
       actualCodec = normalizeAudioCodec(apiResult.codec || codec);
       // The stream's bit depth and sample rate are known before any bytes move.
       // Return (not continue): do not retry the quota-limited default API for a
@@ -4305,6 +4341,7 @@ registerExtension({
       sample_rate: apiResult.sampleRate || 0
     };
     applyAmazonTrackToDownloadResult(result, webMetadata);
+    if (mediaDuration > 0) result.duration_ms = mediaDuration;
 
     // Overlay metadata from /media API for Go backend enrichment
     if (apiResult.meta) {

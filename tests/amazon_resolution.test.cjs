@@ -88,13 +88,55 @@ test('empty resolver results retain exact Amazon catalog search', () => {
   const app = runtime(() => ({ ok: true, text: () => page(amazonURL, false) }));
   app.context.resolveAmazonTrackBySearch = (title, artist, duration) => {
     assert.deepEqual([title, artist, duration], ['Signal', 'Artist', 180000]);
-    return 'B000000002';
+    return { id: 'B000000002' };
   };
   const result = app.extension.checkAvailability('', 'Signal', 'Artist', {
     spotify_id: spotifyID, duration_ms: 180000,
   });
   assert.equal(result.track_id, 'B000000002');
   assert.deepEqual(app.calls.map(call => call.url), [webURL(spotifyURL)]);
+});
+
+test('an explicit Amazon ID still checks the canonical duration before transfer', () => {
+  const { context, extension } = runtime(() => assert.fail('unexpected HTTP request'));
+  const available = extension.checkAvailability('', 'Signal', 'Artist', {
+    spotify_id: 'B000000002', duration_ms: 229000,
+    track: { id: 'B000000002', provider_id: 'amazon', external_urls: amazonURL, duration_ms: 190569 },
+  });
+  context.callZarzMedia = () => assert.fail('wrong recording must not transfer');
+  const result = extension.download(available.track_id, 'best', '/song.flac', null, {
+    preparedContext: available.prepared_context,
+  });
+  assert.equal(result.error_type, 'not_found');
+});
+
+test('linked recordings with the same ISRC still need the requested duration', () => {
+  const { context, extension } = runtime(() => assert.fail('unexpected HTTP request'));
+  const track = {
+    id: 'B000000002', name: 'Signal', artists: 'Above & Beyond', item_type: 'track',
+    isrc: 'USAAA2600001', duration_ms: 190569, provider_id: 'amazon',
+  };
+  context.resolveAmazonURL = () => amazonURL;
+  context.getCanonicalCatalogTrack = () => track;
+  const check = () => extension.checkAvailability(track.isrc, 'Signal (Original Mix)', track.artists, {
+    duration_ms: 229000, track: { ...track, duration_ms: 229000, provider_id: 'other' },
+  });
+  context.customSearchSync = () => [
+    { ...track, duration_ms: 229000 },
+    { ...track, id: 'B000000003', artists: 'Above', duration_ms: 229000 },
+  ];
+  assert.equal(check().available, false);
+  context.customSearchSync = () => [{ ...track, id: 'B000000004', duration_ms: 226668 }];
+  const available = check();
+  assert.equal(available.track_id, 'B000000004');
+  const metadata = available.prepared_context.web_metadata;
+  assert.equal(context.applyAmazonTrackToDownloadResult({}, metadata).duration_ms, 226668);
+  context.callZarzMedia = () => ({ codec: 'flac', meta: { durationMs: 190569 } });
+  context.file = { download: () => assert.fail('wrong recording must not transfer') };
+  const result = extension.download(available.track_id, 'best', '/offline.flac', null, {
+    preparedContext: available.prepared_context,
+  });
+  assert.equal(result.error_type, 'not_found');
 });
 
 for (const afterFirstPage of [false, true]) {
