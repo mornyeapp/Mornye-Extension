@@ -196,6 +196,47 @@ for (const key of ['host_track', 'web_metadata']) {
   });
 }
 
+function atmosDownload(alternate = {}, failAgain = false) {
+  const { context, extension } = runtime();
+  const requests = [];
+  const recording = {
+    ...resolvedMetadata(), isrc: 'XXAAA2600001', duration_ms: 246000, item_type: 'track',
+  };
+  context.getCanonicalCatalogTrack = id => id === sourceTrack
+    ? { ...recording, id, external_urls: `https://music.amazon.com/tracks/${id}` }
+    : { ...recording, ...alternate };
+  context.customSearchSync = () => [recording];
+  context.callZarzMedia = (asin, codec) => {
+    requests.push([asin, codec]);
+    if (asin === sourceTrack || failAgain) throw catalogNotFound();
+    return { streamUrl: 'https://audio.example.test/song.mp4', codec };
+  };
+  context.file = { download: (_url, output) => ({ success: true, path: output }) };
+  const result = extension.download(sourceTrack, 'ac4', '/song.flac', null, {
+    preparedContext: { host_track: { id: sourceTrack, duration_ms: 246000 } },
+  });
+  return { result, requests };
+}
+
+test('AC-4 404 with unchanged ID can use another verified release of the same recording', () => {
+  const { result, requests } = atmosDownload();
+  assert.equal(result.success, true);
+  assert.equal(result.audio_codec, 'ac4');
+  assert.deepEqual(requests, [[sourceTrack, 'ac4'], [resolvedTrack, 'ac4']]);
+});
+
+test('AC-4 never changes recordings or silently falls back to stereo', () => {
+  for (const alternate of [{ isrc: '' }, { isrc: 'XXAAA2600002' }, { duration_ms: 120000 }, { name: 'Signal (Live)' }]) {
+    const { result, requests } = atmosDownload(alternate);
+    assert.deepEqual(requests, [[sourceTrack, 'ac4']]);
+    assert.equal(result.success, false);
+    assert.match(result.error_message, /AC-4/);
+  }
+  const { result, requests } = atmosDownload({}, true);
+  assert.equal(result.success, false);
+  assert.deepEqual(requests, [[sourceTrack, 'ac4'], [resolvedTrack, 'ac4']]);
+});
+
 test('successful prepared downloads do not repeat metadata lookup', () => {
   const app = preparedDownload(catalogNotFound(), resolvedMetadata());
   app.context.callZarzMedia = () => ({ streamUrl: 'https://audio.example.test/song.flac' });

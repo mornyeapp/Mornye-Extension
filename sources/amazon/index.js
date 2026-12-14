@@ -24,7 +24,7 @@ var CONFIG = {
 
 // Logged so an exported log names the running package. Kept equal to
 // manifest.json by tests/amazon_session.test.cjs.
-var EXTENSION_VERSION = "2.3.22";
+var EXTENSION_VERSION = "2.3.23";
 
 var USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
@@ -3225,6 +3225,26 @@ function resolveAmazonTrackBySearch(trackName, artistName, durationMs, rejectedA
   return null;
 }
 
+// A catalog track can exist but lack its AC-4 rendition. Try one other
+// release only when the catalog confirms the same recording on both.
+function alternateAtmosRecording(track, asin, expectedMs) {
+  var isrc = String(track.isrc || "").trim().toUpperCase();
+  var duration = expectedMs || Number(track.duration_ms);
+  if (!isrc || !track.name || !track.artists || !(duration > 0) ||
+      amazonDurationMismatch(duration, track.duration_ms)) return null;
+  requireActiveAmazonResolution();
+  var candidate = resolveAmazonTrackBySearch(track.name, track.artists, duration, asin, isrc);
+  var id = resolvedAmazonMetadataASIN(candidate);
+  if (!id || id === asin) return null;
+  requireActiveAmazonResolution();
+  var verified = getCanonicalCatalogTrack(id);
+  if (resolvedAmazonMetadataASIN(verified) !== id ||
+      String(verified.isrc || "").trim().toUpperCase() !== isrc ||
+      !verified.name || !verified.artists || !(verified.duration_ms > 0) ||
+      !amazonRecordingMatches(verified, track.name, track.artists, duration, isrc)) return null;
+  return verified;
+}
+
 // ==================== enrichTrack ====================
 
 function enrichTrack(trackInfo) {
@@ -4182,6 +4202,22 @@ registerExtension({
           L("warn", "[Amazon] Catalog lookup after 404 failed:", String(metadataError));
         }
         var resolvedASIN = resolvedAmazonMetadataASIN(resolvedMetadata);
+        if (codec === "ac4" && resolvedASIN === asin) {
+          try {
+            var alternate = alternateAtmosRecording(resolvedMetadata, asin, expectedMs);
+            if (alternate) {
+              resolvedMetadata = alternate;
+              resolvedASIN = resolvedAmazonMetadataASIN(alternate);
+            }
+          } catch (lookupError) {
+            if (lookupError && (lookupError.code === "CANCELLED" || lookupError.code === "RESOLUTION_TIMEOUT")) throw lookupError;
+            L("warn", "[Amazon] Alternate release lookup failed:", String(lookupError));
+          }
+          if (resolvedASIN === asin) {
+            error.code = "QUALITY_UNAVAILABLE";
+            error.message = "Requested AC-4 audio is unavailable for this recording (HTTP 404)";
+          }
+        }
         if (!resolvedASIN || resolvedASIN === asin || amazonDurationMismatch(expectedMs, resolvedMetadata.duration_ms)) {
           L("warn", "[Amazon] Catalog recovery stopped: " + JSON.stringify({
             requested: asin, returned: resolvedMetadata && resolvedMetadata.id || "none",
