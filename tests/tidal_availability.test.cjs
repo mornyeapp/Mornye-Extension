@@ -64,8 +64,23 @@ test('simplified queries cannot accept another mix, artist, or unsupported durat
   ]) {
     const app = load(() => [candidate]);
     assert.equal(app.check().available, false);
-    assert.equal(app.queries.length, 3);
+    assert.equal(app.queries.length, 4);
     assert.deepEqual(app.fetched, []);
+  }
+});
+
+test('a final ISRC query can find a localized release and rechecks its recording code', () => {
+  const raw = {
+    id: '78', title: 'Becoming Luca', artists: [{ name: 'Gesu No Kiwami Otome' }],
+    isrc: 'JP92E2601962', duration: 230,
+  };
+  for (const stage of ['matched', 'search', 'details']) {
+    const wrong = { ...raw, isrc: 'JP92E2601963' };
+    const app = load(query => query === raw.isrc ? [stage === 'search' ? wrong : raw] : []);
+    app.context.fetchTrack = () => stage === 'details' ? wrong : raw;
+    const result = app.context.checkAvailability(raw.isrc, 'ルカになる - Becoming Luca', raw.artists[0].name, { duration_ms: 230000 });
+    assert.equal(result.available, stage === 'matched');
+    assert.equal(app.queries.at(-1), raw.isrc);
   }
 });
 

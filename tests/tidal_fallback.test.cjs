@@ -42,6 +42,88 @@ function load(respond, overrides = {}) {
   };
 }
 
+function releaseLookup({ code = 'TRACK_NOT_FOUND', candidates, refresh, strict = false } = {}) {
+  const original = {
+    id: '100', title: 'ルカになる - Becoming Luca', artists: [{ name: 'Gesu No Kiwami Otome' }],
+    isrc: 'JP92E2601962', duration: 230, audioQuality: 'HI_RES_LOSSLESS',
+  };
+  const alternate = { ...original, id: '200', title: 'Becoming Luca' };
+  const app = load(({ body }) => body.id === '200' ? flac() : {
+    statusCode: 404, code, error: 'No matching rendition', retryable: false, retryMode: 'none',
+  });
+  const queries = [];
+  app.context.searchEndpoint = (kind, query) => {
+    queries.push(query);
+    const items = candidates ? candidates(alternate, query, app.context)
+      : [original, { ...alternate, id: '300', isrc: 'JP92E2601963' }, alternate];
+    return { items };
+  };
+  app.context.fetchTrack = id => id === original.id ? original : refresh ? refresh(alternate) : alternate;
+  app.context.fetchTrackCredits = () => [];
+  app.context.file = { exists: () => false, download: () => ({ success: true }) };
+  app.context.gobackend = { getAudioQuality: () => ({ duration: 230, codec: 'flac' }) };
+  const result = app.context.download(original.id, 'HI_RES_LOSSLESS', '/out/song.flac', null, { allowFallback: !strict });
+  return { result, queries, ids: app.mediaCalls().map(call => call.body.id), qualities: app.qualities() };
+}
+
+test('an unavailable release can resolve the same ISRC on another album without changing selected tags', () => {
+  const { result, queries, ids, qualities } = releaseLookup();
+  assert.equal(result.success, true, result.error_message);
+  assert.equal(result.title, 'ルカになる - Becoming Luca');
+  assert.equal(result.isrc, 'JP92E2601962');
+  assert.deepEqual(queries, ['JP92E2601962']);
+  assert.deepEqual(ids, ['100', '100', '200']);
+  assert.deepEqual(qualities, ['HI_RES_LOSSLESS', 'LOSSLESS', 'HI_RES_LOSSLESS']);
+});
+
+test('alternate release can also be found by the translated title and artist', () => {
+  const { result, ids } = releaseLookup({
+    candidates: (track, query) => query === 'becoming luca Gesu No Kiwami Otome' ? [track] : [],
+  });
+  assert.equal(result.success, true, result.error_message);
+  assert.deepEqual(ids, ['100', '100', '200']);
+});
+
+test('alternate release requires a fresh matching ISRC, duration, explicit flag and strict quality', () => {
+  for (const changes of [
+    { isrc: '' }, { isrc: 'JP92E2601963' }, { duration: 30 }, { explicit: true },
+    { audioQuality: 'LOSSLESS' }, { allowStreaming: false }, { id: '999' },
+    { version: 'Live' }, { artists: [{ name: 'Unrelated artist' }] },
+  ]) {
+    const { result, ids } = releaseLookup({ refresh: track => ({ ...track, ...changes }), strict: true });
+    assert.equal(result.success, false);
+    assert.equal(result.error_type, 'not_found');
+    assert.deepEqual(ids, ['100']);
+  }
+});
+
+test('cancellation or an expired resolution budget stops alternate release lookup', () => {
+  for (const reason of ['cancelled', 'timeout']) {
+    const { result, queries, ids } = releaseLookup({
+      candidates(track, query, context) {
+        if (reason === 'cancelled') context.utils.isDownloadCancelled = () => true;
+        else context.utils.getResolutionRemainingMs = () => 0;
+        return [track];
+      },
+    });
+    assert.equal(result.error_type, reason);
+    assert.deepEqual(queries, ['JP92E2601962']);
+    assert.deepEqual(ids, ['100', '100']);
+  }
+});
+
+test('alternate lookup is bounded and never runs for authorization or quality errors', () => {
+  const missing = releaseLookup({ candidates: () => [] });
+  assert.equal(missing.result.success, false);
+  assert.equal(missing.queries.length, 2);
+  assert.deepEqual(missing.ids, ['100', '100']);
+  for (const code of ['QUALITY_UNAVAILABLE', 'AUTH_REQUIRED', 'RATE_LIMITED']) {
+    const { result, queries } = releaseLookup({ code });
+    assert.equal(result.success, false);
+    assert.deepEqual(queries, []);
+  }
+});
+
 for (const code of ['QUALITY_UNAVAILABLE', 'TRACK_UNAVAILABLE', 'TRACK_NOT_FOUND', 'ATMOS_UNAVAILABLE']) {
   test(`${code} immediately tries FLAC after unavailable Atmos`, () => {
     const app = load(({ body }) => body.endpoint === 'manifests'
