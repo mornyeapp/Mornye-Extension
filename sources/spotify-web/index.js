@@ -600,8 +600,8 @@ function parseSpotifyURL(url) {
   if (url.startsWith("spotify:")) {
     const parts = url.split(":").filter(Boolean);
     if (parts.length === 3) {
-      if (/^spotify:show:[A-Za-z0-9]{22}$/.test(url)) {
-        return { type: "show", id: parts[2] };
+      if (/^spotify:(?:show|episode):[A-Za-z0-9]{22}$/.test(url)) {
+        return { type: parts[1], id: parts[2] };
       }
       if (["track", "album", "playlist", "artist"].indexOf(parts[1]) !== -1) {
         return { type: parts[1], id: parts[2] };
@@ -648,8 +648,8 @@ function parseSpotifyURL(url) {
   }
 
   if (parts.length === 2) {
-    if (parts[0] === "show" && /^[A-Za-z0-9]{22}$/.test(parts[1])) {
-      return { type: "show", id: parts[1] };
+    if ((parts[0] === "show" || parts[0] === "episode") && /^[A-Za-z0-9]{22}$/.test(parts[1])) {
+      return { type: parts[0], id: parts[1] };
     }
     if (parts[0] === "s") {
       return { type: "short", id: parts[1] };
@@ -683,7 +683,7 @@ function parseSpotifyResolutionResponse(response) {
     /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:url["']/i,
     /<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i,
     /<link[^>]+href=["']([^"']+)["'][^>]+rel=["']canonical["']/i,
-    /https?:\/\/(?:open|play)\.spotify\.com\/(?:intl-[^/"']+\/)?(?:track|album|playlist|artist|show)\/[A-Za-z0-9]+/i,
+    /https?:\/\/(?:open|play)\.spotify\.com\/(?:intl-[^/"']+\/)?(?:track|album|playlist|artist|show|episode)\/[A-Za-z0-9]+/i,
   ];
 
   for (let i = 0; i < metadataPatterns.length; i++) {
@@ -2666,7 +2666,7 @@ function customSearch(searchQuery, options) {
   }
 }
 
-function spotifyPodcastSeries(html) {
+function spotifyPodcastMetadata(html, type) {
   const scripts = /<script\b[^>]*\btype\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let match;
   while ((match = scripts.exec(html))) {
@@ -2678,20 +2678,47 @@ function spotifyPodcastSeries(html) {
     }
     const nodes = Array.isArray(data) ? data : (data && data["@graph"]) || [data];
     if (!Array.isArray(nodes)) continue;
-    const show = nodes.find(node => node && node["@type"] === "PodcastSeries" &&
+    const item = nodes.find(node => node && node["@type"] === type &&
       typeof node.name === "string" && node.name.trim());
-    if (show) return show;
+    if (item) return item;
   }
   throw new Error("Spotify did not return podcast metadata");
 }
 
-function podcastShowLink(id) {
-  const page = "https://open.spotify.com/show/" + id;
+function spotifyPodcastPage(page) {
   const response = http.get(page, { Accept: "text/html" });
   if (!response || response.statusCode !== 200) {
-    throw new Error("Could not load the Spotify show page");
+    throw new Error("Could not load the Spotify podcast page");
   }
-  const show = spotifyPodcastSeries(response.body || "");
+  return response.body || "";
+}
+
+// Old directory listings can point to different feeds for the same audio.
+// Prefer a single HTTPS feed only when the two latest enclosures agree.
+function equivalentPodcastFeed(feeds, country) {
+  const secure = Array.from(feeds.keys()).filter(url => /^https:\/\//i.test(url));
+  if (secure.length !== 1 || feeds.size > 3) return null;
+  let signature;
+  for (const id of feeds.values()) {
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    const response = http.get("https://itunes.apple.com/lookup?id=" + id +
+      "&entity=podcastEpisode&limit=2&country=" + country, { Accept: "application/json" });
+    if (!response || response.statusCode !== 200) return null;
+    const rows = JSON.parse(response.body).results;
+    if (!Array.isArray(rows)) return null;
+    const episodes = rows.filter(row => row && row.kind === "podcast-episode" &&
+      row.collectionId === id && row.episodeContentType === "audio" && row.episodeGuid && row.episodeUrl);
+    if (episodes.length !== 2 || episodes[0].episodeGuid === episodes[1].episodeGuid) return null;
+    const current = JSON.stringify(episodes.map(row => [row.episodeGuid, row.episodeUrl]));
+    if (signature && signature !== current) return null;
+    signature = current;
+  }
+  return secure[0];
+}
+
+function podcastShowLink(id) {
+  const page = "https://open.spotify.com/show/" + id;
+  const show = spotifyPodcastMetadata(spotifyPodcastPage(page), "PodcastSeries");
   const title = show.name.trim();
   const external = { success: true, type: "podcast_website", id: page, name: title };
   const asFeed = url => ({ success: true, type: "podcast", id: url, name: title });
@@ -2713,17 +2740,61 @@ function podcastShowLink(id) {
     if (!directory || directory.statusCode !== 200) throw new Error("Podcast directory lookup failed");
     const results = JSON.parse(directory.body).results;
     if (!Array.isArray(results)) throw new Error("Invalid podcast directory response");
-    const feeds = new Set();
+    const feeds = new Map();
     for (const row of results) {
       if (row && isWebUrl(row.feedUrl) && normalize(row.collectionName || row.trackName) === normalizedTitle &&
           normalize(row.artistName) === author) {
-        feeds.add(row.feedUrl);
+        feeds.set(row.feedUrl, row.collectionId);
       }
     }
-    if (feeds.size === 1) return asFeed(feeds.values().next().value);
-    if (feeds.size > 1) return external;
+    if (feeds.size === 1) return asFeed(feeds.keys().next().value);
+    if (feeds.size > 1) {
+      const verified = equivalentPodcastFeed(feeds, store);
+      return verified ? asFeed(verified) : external;
+    }
   }
   return external;
+}
+
+function podcastEpisodeShowId(episode, html) {
+  const series = episode.partOfSeries;
+  const link = typeof series === "string" ? series : series && (series.url || series["@id"]);
+  const parent = typeof link === "string" && parseSpotifyURL(link);
+  if (parent && parent.type === "show") return parent.id;
+
+  // Spotify can omit partOfSeries and link the show only in the page markup.
+  const links = /<a\b[^>]*\shref\s*=\s*["']((?:https:\/\/open\.spotify\.com)?\/(?:intl-[^/"']+\/)?show\/[A-Za-z0-9]{22}\/?(?:[?#][^"']*)?)["']/gi;
+  const ids = new Set();
+  let match;
+  while ((match = links.exec(html))) {
+    const url = match[1];
+    const parsed = parseSpotifyURL(url.startsWith("/") ? "https://open.spotify.com" + url : url);
+    if (parsed && parsed.type === "show") ids.add(parsed.id);
+  }
+  return ids.size === 1 ? ids.values().next().value : null;
+}
+
+function podcastEpisodeLink(id) {
+  const page = "https://open.spotify.com/episode/" + id;
+  const html = spotifyPodcastPage(page);
+  const episode = spotifyPodcastMetadata(html, "PodcastEpisode");
+  const name = episode.name.trim();
+  const external = { success: true, type: "podcast_website", id: page, name };
+  const canonical = episode.url || episode["@id"];
+  const parsed = typeof canonical === "string" && parseSpotifyURL(canonical);
+  if (parsed && (parsed.type !== "episode" || parsed.id !== id)) return external;
+  const showId = podcastEpisodeShowId(episode, html);
+  if (!showId) return external;
+  const show = podcastShowLink(showId);
+  if (show.type !== "podcast") return external;
+  return {
+    success: true,
+    type: "podcast_episode",
+    id: show.id,
+    name,
+    episode_url: page,
+    episode_date: typeof episode.datePublished === "string" ? episode.datePublished : "",
+  };
 }
 
 function handleURL(url) {
@@ -2749,6 +2820,9 @@ function handleURL(url) {
     switch (parsed.type) {
       case "show":
         return podcastShowLink(parsed.id);
+
+      case "episode":
+        return podcastEpisodeLink(parsed.id);
 
       case "track":
         result = fetchTrack(parsed.id);
@@ -2816,7 +2890,7 @@ function handleURL(url) {
     }
   } catch (e) {
     log.error("URL handling failed:", e.message);
-    if (parsed.type === "show") throw e;
+    if (parsed.type === "show" || parsed.type === "episode") throw e;
     return {
       success: false,
       error: e.message || "Failed to fetch metadata",

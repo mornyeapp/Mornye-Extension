@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-16T00:00:00Z",
+  "updated_at": "2026-12-17T00:00:00Z",
   "extensions": [
     {
       "id": "spotify-web",
       "name": "spotify-web",
       "display_name": "Spotify Web",
-      "version": "1.10.7",
+      "version": "1.10.8",
       "description": "Spotify metadata provider for Mornye with complete native release, disc, catalog ID, credits, and artwork metadata plus guarded genre enrichment.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/spotify-web.sflx",
-      "sha256": "441e7ab7be5c28be0a907e48790bdd4a0a58ce597e1336f9ea8c027cac742aa6",
+      "sha256": "97cf975e9ce50d855186941d2e9ea7509c68ce84a0f1f4559d7da5f7afcafebf",
       "category": "integration",
       "tags": [
         "spotify",
@@ -18,7 +18,7 @@
         "homefeed"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-06T00:00:00Z",
+      "updated_at": "2026-12-17T00:00:00Z",
       "min_app_version": "4.3.0",
       "runtime": "javascript"
     },
