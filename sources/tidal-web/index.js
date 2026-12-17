@@ -1833,6 +1833,10 @@ function albumArtistsDisplay(album) {
   return joinArtistNames(album.artists || []);
 }
 
+function albumUPC(album) {
+  return firstNonEmpty(album.upc, album.barcodeId, album.barcode);
+}
+
 function trackArtistID(track) {
   if (track && track.artist && track.artist.id) {
     return withPrefix(track.artist.id);
@@ -2071,6 +2075,7 @@ function formatTrack(track, context) {
     disc_number: Number(track.volumeNumber || 0),
     total_discs: totalDiscs,
     isrc: String(track.isrc || ""),
+    upc: firstNonEmpty(albumUPC(album), track.upc),
     provider_id: "tidal-web",
     item_type: "track",
     external_urls: externalTrackURL(track),
@@ -2122,6 +2127,7 @@ function formatAlbumInfo(album, label) {
     album_url: externalAlbumURL(album),
     external_urls: externalAlbumURL(album),
     label: String(label || ""),
+    upc: albumUPC(album),
     copyright: String(album.copyright || ""),
     comment: externalAlbumURL(album),
     explicit: album.explicit === true
@@ -2169,6 +2175,7 @@ function formatArtistAlbum(album, fallbackType) {
     item_type: "album",
     album_url: externalAlbumURL(album),
     external_urls: externalAlbumURL(album),
+    upc: albumUPC(album),
     copyright: String(album.copyright || ""),
     comment: externalAlbumURL(album),
     explicit: album.explicit === true
@@ -2883,6 +2890,7 @@ function applyTrackMetadataToDownloadResult(result, track) {
   result.release_date = track.release_date || "";
   result.cover_url = track.cover_url || "";
   result.isrc = track.isrc || "";
+  result.upc = track.upc || "";
   result.genre = track.genre || "";
   result.label = track.label || "";
   result.copyright = track.copyright || "";

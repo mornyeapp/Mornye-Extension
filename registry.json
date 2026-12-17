@@ -146,10 +146,10 @@
       "id": "tidal-web",
       "name": "tidal-web",
       "display_name": "Tidal",
-      "version": "1.2.21",
+      "version": "1.2.22",
       "description": "TIDAL metadata, search, and download provider for Mornye with complete release, credits, explicit, and disc metadata from TIDAL Web.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/tidal-web.sflx",
-      "sha256": "2c8f8537eeec48f958bcfdf721b741170dbdeae0286accc30ca97e29ba9065d1",
+      "sha256": "69a16b2a6db5a4b4e39447735b85aeb70b7a02b4aed0836125463fd02c916ea8",
       "category": "download",
       "tags": [
         "tidal",
@@ -159,7 +159,7 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-16T00:00:00Z",
+      "updated_at": "2026-12-17T00:00:00Z",
       "min_app_version": "4.9.0"
     },
     {

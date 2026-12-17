@@ -56,6 +56,39 @@ test('successful first query needs no extra searches', () => {
   assert.equal(app.queries.length, 1);
 });
 
+test('album details carry the UPC through album tracks and prepared downloads', () => {
+  const { context } = load(() => [track]);
+  const upc = '001234567890';
+  const album = { id: '456', title: 'Album', label: 'Label' };
+  const item = { ...track, album };
+  context.fetchTrack = () => item;
+  context.fetchAlbumDetails = () => ({ ...album, upc: ' ' + upc + ' ' });
+  context.fetchAlbumPage = () => ({ rows: [{ modules: [
+    { type: 'ALBUM_HEADER', album },
+    { type: 'ALBUM_ITEMS', pagedList: { items: [{ item }] } },
+  ] }] });
+  context.fetchAllAlbumItemsWithCredits = () => [];
+  const release = context.getAlbum(album.id);
+  assert.equal(release.upc, upc);
+  assert.equal(release.tracks[0].upc, upc);
+  const checked = context.checkAvailability(track.isrc, title, artists, { tidal_id: track.id });
+  assert.equal(checked.prepared_context.formatted_track.upc, upc);
+  context.gobackend = { checkISRCExists: () => ({ exists: true, filePath: '/out/song.flac' }) };
+  const download = context.download(track.id, 'LOSSLESS', '/out/song.flac', null, {
+    preparedContext: checked.prepared_context,
+  });
+  assert.equal(download.upc, upc);
+});
+
+test('missing album details keep an embedded barcode and never substitute an ISRC', () => {
+  const { context } = load(() => [track]);
+  context.fetchAlbumDetails = () => null;
+  const album = { id: '123', label: 'Label', barcodeId: '0001234567890' };
+  assert.equal(context.hydrateRawTrack({ ...track, album }).upc, album.barcodeId);
+  assert.equal(context.formatArtistAlbum(album).upc, album.barcodeId);
+  assert.equal(context.formatTrack(track).upc, '');
+});
+
 test('simplified queries cannot accept another mix, artist, or unsupported duration', () => {
   for (const candidate of [
     { ...track, version: 'Club Mix', isrc: '', duration: 243 },

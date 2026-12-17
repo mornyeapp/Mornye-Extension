@@ -46,8 +46,9 @@ function releaseLookup({ code = 'TRACK_NOT_FOUND', candidates, refresh, strict =
   const original = {
     id: '100', title: 'ルカになる - Becoming Luca', artists: [{ name: 'Gesu No Kiwami Otome' }],
     isrc: 'JP92E2601962', duration: 230, audioQuality: 'HI_RES_LOSSLESS',
+    album: { upc: '001234567890' },
   };
-  const alternate = { ...original, id: '200', title: 'Becoming Luca' };
+  const alternate = { ...original, id: '200', title: 'Becoming Luca', album: { upc: '009876543210' } };
   const app = load(({ body }) => body.id === '200' ? flac() : {
     statusCode: 404, code, error: 'No matching rendition', retryable: false, retryMode: 'none',
   });
@@ -71,6 +72,7 @@ test('an unavailable release can resolve the same ISRC on another album without 
   assert.equal(result.success, true, result.error_message);
   assert.equal(result.title, 'ルカになる - Becoming Luca');
   assert.equal(result.isrc, 'JP92E2601962');
+  assert.equal(result.upc, '001234567890');
   assert.deepEqual(queries, ['JP92E2601962']);
   assert.deepEqual(ids, ['100', '100', '200']);
   assert.deepEqual(qualities, ['HI_RES_LOSSLESS', 'LOSSLESS', 'HI_RES_LOSSLESS']);
