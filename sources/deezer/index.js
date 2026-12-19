@@ -51,6 +51,7 @@ function cacheSet(key, value) {
 }
 
 function initialize(settings) {
+  trackVersions.configure(settings);
   settings = settings || {};
   var configuredBase = String(settings.apiBaseUrl || "").trim();
   if (configuredBase) {
@@ -647,7 +648,7 @@ function formatTrack(trackData, context) {
   var artistURL = String((artistData && artistData.link) || directURL("artist", artistID));
   var discNumber = numberValue(trackData.disk_number || context.discNumber || (gatewayTrack && gatewayTrack.DISK_NUMBER));
   var trackNumber = numberValue(trackData.track_position || context.trackNumber || (gatewayTrack && gatewayTrack.TRACK_NUMBER));
-  var isExplicit = !!(trackData.explicit_lyrics || isTruthyMetadata(trackData.explicit_content_lyrics) ||
+  var isExplicit = (isTruthyMetadata(trackData.explicit_lyrics) || isTruthyMetadata(trackData.explicit_content_lyrics) ||
     isTruthyMetadata(gatewayTrack && gatewayTrack.EXPLICIT_LYRICS) ||
     isTruthyMetadata(gatewayTrack && gatewayTrack.EXPLICIT_TRACK_CONTENT));
 
@@ -1094,7 +1095,7 @@ function searchOne(query, filter, limit) {
     if (formatted) results.push(formatted);
   }
 
-  return results;
+  return endpoint.type === "track" ? trackVersions.order(results, query) : results;
 }
 
 function customSearch(query, options) {
@@ -1205,7 +1206,14 @@ function stripTrackTitleAnnotations(value) {
 function findBestSearchMatch(tracks, trackName, artistName, durationMs) {
   if (!tracks || !tracks.length) return null;
 
-  var normalizedTrack = matching.normalizeString(stripTrackTitleAnnotations(trackName));
+  tracks = trackVersions.order(tracks, trackName, function (track) {
+    return {
+      name: track.title, artists: track.artist && track.artist.name,
+      duration_ms: Number(track.duration || 0) * 1000,
+      explicit: isTruthyMetadata(track.explicit_lyrics) || isTruthyMetadata(track.explicit_content_lyrics)
+    };
+  });
+  var normalizedTrack = matching.normalizeString(stripTrackTitleAnnotations(trackVersions.title(trackName)));
   var normalizedArtist = matching.normalizeString(artistName || "");
   var best = null;
   var bestScore = 0;
@@ -1217,7 +1225,7 @@ function findBestSearchMatch(tracks, trackName, artistName, durationMs) {
     var score = 0;
     var title = track.title || "";
     var artist = track.artist && track.artist.name ? track.artist.name : "";
-    var normalizedTitle = matching.normalizeString(stripTrackTitleAnnotations(title));
+    var normalizedTitle = matching.normalizeString(stripTrackTitleAnnotations(trackVersions.title(title)));
     var version = /\b(?:mix|remix|live|acoustic|demo|instrumental|karaoke|edit|extended|slowed|sped)\b/;
     if (normalizedTrack !== normalizedTitle &&
         (version.test(normalizedTrack) || version.test(normalizedTitle))) continue;
@@ -1754,6 +1762,83 @@ function completeGrant() {
   }
   return session.completeGrant();
 }
+
+// BEGIN generated from scripts/track_versions.js
+// Rank only equivalent tracks within a search page. Keep provider ranking for
+// all other results, and never mutate cached arrays or the tracks themselves.
+var trackVersions = (function () {
+  var preferExplicit = true;
+  var suffix = /(?:\s*[(\[]\s*(explicit|clean)(?:\s+(?:version|edit))?\s*[)\]]|\s+[-\u2013\u2014]\s+(explicit|clean)(?:\s+(?:version|edit))?)\s*$/i;
+
+  function configure(config) {
+    var settings = (config && config.settings) || config || {};
+    preferExplicit = settings.preferExplicit !== false;
+  }
+
+  function title(value) {
+    var text = String(value || "").trim();
+    return text.replace(suffix, "").trim() || text;
+  }
+
+  function label(value) {
+    var match = suffix.exec(String(value || ""));
+    return match ? (match[1] || match[2]).toLowerCase() : "";
+  }
+
+  function key(value) {
+    return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+  }
+
+  function preference(query) {
+    return label(query) || (preferExplicit ? "explicit" : "clean");
+  }
+
+  function order(rows, query, describe) {
+    if (!Array.isArray(rows) || rows.length < 2) return rows;
+    var wanted = preference(query);
+    var groups = Object.create(null);
+    var result = rows.slice();
+    rows.forEach(function (row, index) {
+      if (!row || (row.item_type && row.item_type !== "track")) return;
+      var track = describe ? describe(row) : row;
+      if (!track || !track.name || !track.artists) return;
+      var artist = key(track.artists);
+      var name = key(title(track.name));
+      if (!artist || !name) return;
+      var id = JSON.stringify([artist, name]);
+      var buckets = groups[id] || (groups[id] = []);
+      var ms = Number(track.duration_ms || 0);
+      var group = buckets.find(function (item) {
+        return !ms || !item.min || (ms >= item.max - 5000 && ms <= item.min + 5000);
+      });
+      if (!group) {
+        group = { min: ms, max: ms, slots: [], tracks: [] };
+        buckets.push(group);
+      }
+      if (ms > 0) {
+        group.min = Math.min(group.min || ms, ms);
+        group.max = Math.max(group.max, ms);
+      }
+      var rating = track.explicit === true ? "explicit" : track.clean === true ? "clean" : label(track.name);
+      var rank = rating === wanted ? 2 : wanted === "clean" && !rating ? 1 : 0;
+      // A hard quality requirement takes precedence over a preference.
+      if (track.qualityMismatch === true) rank -= 3;
+      group.slots.push(index);
+      group.tracks.push({ row: row, rank: rank, index: index });
+    });
+    Object.keys(groups).forEach(function (id) {
+      groups[id].forEach(function (group) {
+        if (group.slots.length < 2) return;
+        group.tracks.sort(function (a, b) { return b.rank - a.rank || a.index - b.index; });
+        group.slots.forEach(function (slot, i) { result[slot] = group.tracks[i].row; });
+      });
+    });
+    return result;
+  }
+
+  return { configure: configure, title: title, preference: preference, order: order };
+})();
+// END generated track versions
 
 registerExtension({
   initialize: initialize,

@@ -1,7 +1,7 @@
 {
   "name": "ytmusic-spotiflac",
   "displayName": "YouTube Music",
-  "version": "2.4.9",
+  "version": "2.4.10",
   "description": "YouTube Music metadata and download provider with native album, artist, explicit, release, and song-credit metadata plus validated catalog enrichment.",
   "type": ["metadata_provider", "download_provider"],
   "icon": "icon.jpg",
@@ -141,6 +141,13 @@
       "default": "warn",
       "options": ["error", "warn", "info", "debug"],
       "description": "Controls extension logging verbosity. Use debug only while diagnosing YouTube Music issues."
+    },
+    {
+      "key": "preferExplicit",
+      "label": "Prefer explicit versions",
+      "type": "boolean",
+      "default": true,
+      "description": "When a song has multiple versions, prefer explicit tracks when on and clean tracks when off. If only one version is available, keep it."
     }
   ]
 }

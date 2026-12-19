@@ -1,7 +1,7 @@
 {
   "name": "apple-music",
   "displayName": "Apple Music",
-  "version": "1.5.8",
+  "version": "1.5.9",
   "description": "Apple Music search, metadata and lyrics, with lossless, Dolby and AAC downloads.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
@@ -142,6 +142,13 @@
       "type": "string",
       "default": "",
       "description": "Language code for romanized pronunciation (e.g. ja-Latn for romaji, ko-Latn for Korean). Leave empty to disable."
+    },
+    {
+      "key": "preferExplicit",
+      "label": "Prefer explicit versions",
+      "type": "boolean",
+      "default": true,
+      "description": "When a song has multiple versions, prefer explicit tracks when on and clean tracks when off. If only one version is available, keep it."
     }
   ],
   "capabilities": {

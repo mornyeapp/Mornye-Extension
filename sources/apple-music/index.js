@@ -40,6 +40,7 @@ let state = {
 };
 
 function initialize(config) {
+  trackVersions.configure(config);
   log.info("Apple Music Extension initializing...");
   MEMORY_CACHE.clear();
 
@@ -1408,6 +1409,14 @@ function formatArtistAlbums(items, artistID, artistAttributes) {
 // SEARCH
 // ============================================
 
+function describeAppleEdition(song) {
+  var attr = song.attributes || {};
+  return {
+    name: attr.name, artists: attr.artistName, duration_ms: attr.durationInMillis,
+    explicit: attr.contentRating === "explicit", clean: attr.contentRating === "clean"
+  };
+}
+
 function customSearch(searchQuery, options) {
   log.info("Searching Apple Music:", searchQuery);
 
@@ -1419,7 +1428,8 @@ function customSearch(searchQuery, options) {
 
   var searchCacheKey = scopedCacheKey(
     "search",
-    normalizeText(searchQuery) + "|" + String(filter || "all") + "|" + limit + "|" + offset
+    normalizeText(searchQuery) + "|" + String(filter || "all") + "|" + limit + "|" + offset +
+      "|" + trackVersions.preference(searchQuery)
   );
   var cachedSearch = cacheGet(searchCacheKey);
   if (cachedSearch) return cachedSearch;
@@ -1449,7 +1459,9 @@ function customSearch(searchQuery, options) {
 
   // Songs
   if (searchResults.songs && (!isFiltered || filter === "tracks")) {
-    var songs = searchResults.songs.data || [];
+    // Rank before formatting, while the catalog still distinguishes a clean
+    // rating from a missing one.
+    var songs = trackVersions.order(searchResults.songs.data || [], searchQuery, describeAppleEdition);
     if (!isFiltered) songs = songs.slice(0, limit);
     // Search only needs album-level metadata. Hydrating and paginating every
     // album track list here made one search fan out into many extra requests.
@@ -1603,7 +1615,7 @@ function scoreAppleSongMatch(song, targetName, targetArtist, targetAlbum, target
     exactISRC = true;
   }
 
-  var titleSimilarity = matching.compareStrings(targetName || "", attr.name || "");
+  var titleSimilarity = matching.compareStrings(trackVersions.title(targetName), trackVersions.title(attr.name));
   var artistSimilarity = matching.compareStrings(targetArtist || "", attr.artistName || "");
   if (!exactISRC && (titleSimilarity < 0.55 || artistSimilarity < 0.45)) return -1;
 
@@ -1627,7 +1639,7 @@ function scoreAppleSongMatch(song, targetName, targetArtist, targetAlbum, target
 
 function findBestMatch(songs, targetName, targetArtist, targetAlbum, targetDurationMs, targetISRC) {
   if (!songs || songs.length === 0) return null;
-  var best = null;
+  var matches = [];
   var bestScore = -1;
   for (var i = 0; i < songs.length; i++) {
     var score = scoreAppleSongMatch(
@@ -1638,16 +1650,25 @@ function findBestMatch(songs, targetName, targetArtist, targetAlbum, targetDurat
       targetDurationMs,
       targetISRC
     );
-    if (score > bestScore) {
-      bestScore = score;
-      best = songs[i];
-    }
+    if (score > bestScore) bestScore = score;
+    if (score >= MIN_TRACK_MATCH_SCORE) matches.push({ song: songs[i], score: score });
   }
-  if (!best || bestScore < MIN_TRACK_MATCH_SCORE) {
+  if (!matches.length) {
     log.debug("Apple Music match rejected; best score:", bestScore.toFixed ? bestScore.toFixed(1) : bestScore);
     return null;
   }
-  return best;
+  // Keep the ISRC bonus decisive. Among viable editions, use the normal
+  // match score to break ties within each content rating.
+  matches.sort(function (a, b) { return b.score - a.score; });
+  var candidates = matches.map(function (match) { return match.song; });
+  var wantedCode = String(targetISRC || "").trim().toUpperCase();
+  if (wantedCode) {
+    var identified = candidates.filter(function (song) {
+      return String(song.attributes.isrc || "").trim().toUpperCase() === wantedCode;
+    });
+    if (identified.length) candidates = identified;
+  }
+  return trackVersions.order(candidates, targetName, describeAppleEdition)[0];
 }
 
 function enrichTrack(track) {
@@ -3330,6 +3351,83 @@ function download(trackValue, qualityValue, outputPath, onProgress, options) {
 // ============================================
 // REGISTER EXTENSION
 // ============================================
+
+// BEGIN generated from scripts/track_versions.js
+// Rank only equivalent tracks within a search page. Keep provider ranking for
+// all other results, and never mutate cached arrays or the tracks themselves.
+var trackVersions = (function () {
+  var preferExplicit = true;
+  var suffix = /(?:\s*[(\[]\s*(explicit|clean)(?:\s+(?:version|edit))?\s*[)\]]|\s+[-\u2013\u2014]\s+(explicit|clean)(?:\s+(?:version|edit))?)\s*$/i;
+
+  function configure(config) {
+    var settings = (config && config.settings) || config || {};
+    preferExplicit = settings.preferExplicit !== false;
+  }
+
+  function title(value) {
+    var text = String(value || "").trim();
+    return text.replace(suffix, "").trim() || text;
+  }
+
+  function label(value) {
+    var match = suffix.exec(String(value || ""));
+    return match ? (match[1] || match[2]).toLowerCase() : "";
+  }
+
+  function key(value) {
+    return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+  }
+
+  function preference(query) {
+    return label(query) || (preferExplicit ? "explicit" : "clean");
+  }
+
+  function order(rows, query, describe) {
+    if (!Array.isArray(rows) || rows.length < 2) return rows;
+    var wanted = preference(query);
+    var groups = Object.create(null);
+    var result = rows.slice();
+    rows.forEach(function (row, index) {
+      if (!row || (row.item_type && row.item_type !== "track")) return;
+      var track = describe ? describe(row) : row;
+      if (!track || !track.name || !track.artists) return;
+      var artist = key(track.artists);
+      var name = key(title(track.name));
+      if (!artist || !name) return;
+      var id = JSON.stringify([artist, name]);
+      var buckets = groups[id] || (groups[id] = []);
+      var ms = Number(track.duration_ms || 0);
+      var group = buckets.find(function (item) {
+        return !ms || !item.min || (ms >= item.max - 5000 && ms <= item.min + 5000);
+      });
+      if (!group) {
+        group = { min: ms, max: ms, slots: [], tracks: [] };
+        buckets.push(group);
+      }
+      if (ms > 0) {
+        group.min = Math.min(group.min || ms, ms);
+        group.max = Math.max(group.max, ms);
+      }
+      var rating = track.explicit === true ? "explicit" : track.clean === true ? "clean" : label(track.name);
+      var rank = rating === wanted ? 2 : wanted === "clean" && !rating ? 1 : 0;
+      // A hard quality requirement takes precedence over a preference.
+      if (track.qualityMismatch === true) rank -= 3;
+      group.slots.push(index);
+      group.tracks.push({ row: row, rank: rank, index: index });
+    });
+    Object.keys(groups).forEach(function (id) {
+      groups[id].forEach(function (group) {
+        if (group.slots.length < 2) return;
+        group.tracks.sort(function (a, b) { return b.rank - a.rank || a.index - b.index; });
+        group.slots.forEach(function (slot, i) { result[slot] = group.tracks[i].row; });
+      });
+    });
+    return result;
+  }
+
+  return { configure: configure, title: title, preference: preference, order: order };
+})();
+// END generated track versions
 
 registerExtension({
   initialize: initialize,

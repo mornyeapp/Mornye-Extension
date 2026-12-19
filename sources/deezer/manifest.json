@@ -1,7 +1,7 @@
 {
   "name": "deezer",
   "displayName": "Deezer",
-  "version": "1.3.12",
+  "version": "1.3.13",
   "description": "Deezer metadata and lossless Hi-Res downloads, with audio quality measured from each downloaded file and complete release metadata.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
@@ -116,6 +116,13 @@
       "type": "string",
       "default": "https://api.zarz.moe",
       "description": "Base URL for the Deezer resolver API."
+    },
+    {
+      "key": "preferExplicit",
+      "label": "Prefer explicit versions",
+      "type": "boolean",
+      "default": true,
+      "description": "When a song has multiple versions, prefer explicit tracks when on and clean tracks when off. If only one version is available, keep it."
     }
   ]
 }

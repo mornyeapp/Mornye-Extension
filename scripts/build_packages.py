@@ -16,7 +16,23 @@ from build_unified_registry import synchronize
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def package(source):
+def provider_script(source, manifest):
+    # The app runs each index.js standalone. Keep its shared ranking logic
+    # identical in source-based tests and in the installed package.
+    code = (source / "index.js").read_bytes()
+    if any(setting.get("key") == "preferExplicit" for setting in manifest.get("settings", [])):
+        begin = b"// BEGIN generated from scripts/track_versions.js\n"
+        end = b"// END generated track versions"
+        before, marker, rest = code.partition(begin)
+        _, closing, after = rest.partition(end)
+        if not marker or not closing:
+            raise ValueError(f"Missing track version markers in {source.name}")
+        shared = (ROOT / "scripts" / "track_versions.js").read_bytes()
+        code = before + begin + shared + end + after
+    return code
+
+
+def package(source, script):
     manifest = json.loads((source / "manifest.json").read_text())
     filenames = ["manifest.json", "index.js"]
     licenses = ["LICENSE", "COPYING", "NOTICE"]
@@ -32,8 +48,9 @@ def package(source):
             entry = ZipInfo(filename, date_time=(2020, 1, 1, 0, 0, 0))
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16
+            path = (ROOT if filename in licenses else source) / filename
             archive.writestr(
-                entry, ((ROOT if filename in licenses else source) / filename).read_bytes(),
+                entry, script if filename == "index.js" else path.read_bytes(),
                 compress_type=ZIP_STORED if source.name == 'amazon' else ZIP_DEFLATED,
                 compresslevel=9,
             )
@@ -65,9 +82,16 @@ def main():
         filename = Path(urlparse(entry["download_url"]).path).name
         if not filename.endswith(".sflx"):
             parser.error(f"Expected .sflx download URL for {provider}")
-        builds.append((provider, manifest, entry, ROOT / "extensions" / filename, package(source)))
+        script = provider_script(source, manifest)
+        builds.append((provider, manifest, entry, ROOT / "extensions" / filename, package(source, script), script))
 
-    for provider, manifest, entry, destination, data in builds:
+    for provider, manifest, entry, destination, data, script in builds:
+        index = ROOT / "sources" / provider / "index.js"
+        if index.read_bytes() != script:
+            if args.check:
+                stale.append(provider)
+                continue
+            index.write_bytes(script)
         digest = hashlib.sha256(data).hexdigest()
         archive_matches = destination.exists() and destination.read_bytes() == data
         registry_matches = entry["version"] == manifest["version"] and entry.get("sha256") == digest

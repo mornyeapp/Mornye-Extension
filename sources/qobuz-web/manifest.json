@@ -1,7 +1,7 @@
 {
   "name": "qobuz-web",
   "displayName": "Qobuz",
-  "version": "1.2.30",
+  "version": "1.2.31",
   "description": "Qobuz metadata and download provider for Mornye with resilient album search and track recovery, complete release metadata, credits, multi-disc totals, and original artwork.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
@@ -152,6 +152,13 @@
       "type": "string",
       "secret": true,
       "description": "Optional. Sent as the X-API-Key header to the custom download endpoint."
+    },
+    {
+      "key": "preferExplicit",
+      "label": "Prefer explicit versions",
+      "type": "boolean",
+      "default": true,
+      "description": "When a song has multiple versions, prefer explicit tracks when on and clean tracks when off. If only one version is available, keep it."
     }
   ]
 }

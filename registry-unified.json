@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-17T00:00:00Z",
+  "updated_at": "2026-12-19T00:00:00Z",
   "extensions": [
     {
       "id": "spotify-web",
       "name": "spotify-web",
       "display_name": "Spotify Web",
-      "version": "1.10.8",
+      "version": "1.10.9",
       "description": "Spotify metadata provider for Mornye with complete native release, disc, catalog ID, credits, and artwork metadata plus guarded genre enrichment.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/spotify-web.sflx",
-      "sha256": "97cf975e9ce50d855186941d2e9ea7509c68ce84a0f1f4559d7da5f7afcafebf",
+      "sha256": "ba3ee09a3cb8cf5093c25195d4dc87f08f3f532fc8e9ea64aa5fa2e8ea51b1cb",
       "category": "integration",
       "tags": [
         "spotify",
@@ -18,7 +18,7 @@
         "homefeed"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-17T00:00:00Z",
+      "updated_at": "2026-12-19T00:00:00Z",
       "min_app_version": "4.3.0",
       "runtime": "javascript"
     },
@@ -26,10 +26,10 @@
       "id": "amazon",
       "name": "amazon",
       "display_name": "Amazon Music",
-      "version": "2.3.23",
+      "version": "2.3.24",
       "description": "Amazon Music metadata and downloads with per-track Dolby Atmos tags when provided by Amazon, complete release metadata, original artwork, lossless audio, and AC-4.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/amzn.sflx",
-      "sha256": "3334e71c4f43a05a4078b95d061ec8f1de9b3452deba64064c30fa23236e1b99",
+      "sha256": "8735bb2dcdeb12d17a0fabf28f8143e4d86f0330a546fce2d2d2b73289a1f643",
       "category": "download",
       "tags": [
         "amazon",
@@ -39,7 +39,7 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-14T00:00:00Z",
+      "updated_at": "2026-12-19T00:00:00Z",
       "min_app_version": "4.9.1",
       "runtime": "javascript"
     },
@@ -47,10 +47,10 @@
       "id": "apple-music",
       "name": "apple-music",
       "display_name": "Apple Music",
-      "version": "1.5.8",
+      "version": "1.5.9",
       "description": "Apple Music search, metadata and lyrics, with lossless, Dolby and AAC downloads.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/apple-music.sflx",
-      "sha256": "fe0b653e82746592b09e95fec868abb20e0d41ed46b31ef439023cfdd84a5fa4",
+      "sha256": "08cef6c77fd382c00cf2dde9e3d062a823806e75ff841c0cb543fd0a52294dc1",
       "category": "download",
       "tags": [
         "apple",
@@ -60,7 +60,7 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-06T00:00:00Z",
+      "updated_at": "2026-12-19T00:00:00Z",
       "min_app_version": "5.3.0",
       "runtime": "javascript"
     },
@@ -88,10 +88,10 @@
       "id": "ytmusic-spotiflac",
       "name": "ytmusic-spotiflac",
       "display_name": "YouTube Music",
-      "version": "2.4.9",
+      "version": "2.4.10",
       "description": "YouTube Music metadata and download provider with native album, artist, explicit, release, and song-credit metadata plus validated catalog enrichment.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/ytmusic-spotiflac.sflx",
-      "sha256": "a4b345491390577137452f133ecdfff2ab66ea850ee5a0f1e721ce7afa5b08cf",
+      "sha256": "ca696d6be93ce7b3f245bc3458ae7914bd1a5b62f5faf50ff8529728e43d5094",
       "icon_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/icons/ytmusic-spotiflac.jpg",
       "category": "download",
       "tags": [
@@ -103,7 +103,7 @@
         "download"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-10T00:00:00Z",
+      "updated_at": "2026-12-19T00:00:00Z",
       "min_app_version": "4.5.1",
       "runtime": "javascript"
     },
@@ -111,10 +111,10 @@
       "id": "deezer",
       "name": "deezer",
       "display_name": "Deezer",
-      "version": "1.3.12",
+      "version": "1.3.13",
       "description": "Deezer metadata and lossless download provider with complete release, disc, barcode, credits, explicit, genre, rights, link, and high-resolution artwork metadata.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/deezer.sflx",
-      "sha256": "86f3efb1068c2cc07fe197de623962e6d35c171669a732c72cb4c6be77cf43d2",
+      "sha256": "9bc9e7d33088b9a0292c8a455dea8603c74ef072424cf4cc3938c272d2a47498",
       "category": "download",
       "tags": [
         "deezer",
@@ -124,7 +124,7 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-11-18T00:00:00Z",
+      "updated_at": "2026-12-19T00:00:00Z",
       "min_app_version": "4.9.1",
       "runtime": "javascript"
     },
@@ -132,10 +132,10 @@
       "id": "qobuz-web",
       "name": "qobuz-web",
       "display_name": "Qobuz",
-      "version": "1.2.30",
+      "version": "1.2.31",
       "description": "Qobuz metadata and download provider for Mornye with resilient album search and track recovery, complete release metadata, credits, multi-disc totals, and original artwork.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/qobuz-web.sflx",
-      "sha256": "8323df02bb95edb4d1b9b52d359b8e97a3ac5bbf261d4eec14b100773c2606b6",
+      "sha256": "bec6e822c45194a4bf6d13d19992156416866078b94588be9cde2c2dad01bded",
       "category": "download",
       "tags": [
         "qobuz",
@@ -145,7 +145,7 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-12T00:00:00Z",
+      "updated_at": "2026-12-19T00:00:00Z",
       "min_app_version": "5.3.0",
       "runtime": "javascript"
     },
@@ -153,10 +153,10 @@
       "id": "tidal-web",
       "name": "tidal-web",
       "display_name": "Tidal",
-      "version": "1.2.22",
+      "version": "1.2.23",
       "description": "TIDAL metadata, search, and download provider for Mornye with complete release, credits, explicit, and disc metadata from TIDAL Web.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/tidal-web.sflx",
-      "sha256": "69a16b2a6db5a4b4e39447735b85aeb70b7a02b4aed0836125463fd02c916ea8",
+      "sha256": "9980e78e9e02407083b650769a30f37fbb54bb971408610314591c646d54ce8c",
       "category": "download",
       "tags": [
         "tidal",
@@ -166,7 +166,7 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-17T00:00:00Z",
+      "updated_at": "2026-12-19T00:00:00Z",
       "min_app_version": "4.9.0",
       "runtime": "javascript"
     },

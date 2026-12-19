@@ -1,7 +1,7 @@
 {
   "name": "spotify-web",
   "displayName": "Spotify Web",
-  "version": "1.10.8",
+  "version": "1.10.9",
   "description": "Spotify metadata provider for SpotiFLAC Mobile with complete native release, disc, catalog ID, credits, and artwork metadata plus guarded genre enrichment.",
   "homepage": "https://github.com/zarzet/spotify-web",
   "type": [
@@ -69,5 +69,13 @@
       "spotify:"
     ]
   },
-  "settings": []
+  "settings": [
+    {
+      "key": "preferExplicit",
+      "label": "Prefer explicit versions",
+      "type": "boolean",
+      "default": true,
+      "description": "When a song has multiple versions, prefer explicit tracks when on and clean tracks when off. If only one version is available, keep it."
+    }
+  ]
 }

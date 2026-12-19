@@ -35,6 +35,17 @@ archives and updates their versions and SHA-256 digests in `registry.json`.
 Pass provider directory names to rebuild a subset, for example
 `python3 scripts/build_packages.py amazon tidal-web`.
 
+Spotify, Amazon Music, Apple Music, Deezer, Qobuz, TIDAL and YouTube Music each
+offer **Prefer explicit versions** in their extension settings. It defaults to
+on. Switch it off to prefer clean versions. This ranks versions returned for
+the same song and artist and keeps the available track when only one edition
+is found. It does not filter explicit content. Direct links, exact recording
+matches and album or playlist order keep their existing behavior.
+
+Edit shared ranking logic in `scripts/track_versions.js`. Run the package build
+before testing changes to that file. It refreshes the marked block in each
+participating standalone `index.js`, and `--check` detects stale copies.
+
 Commit source, tests, packages, and registry changes together. Other providers
 remain package-only until their source is added to this layout.
 

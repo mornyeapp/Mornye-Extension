@@ -400,6 +400,7 @@ function md5(input) {
 }
 
 function initialize(settings) {
+  trackVersions.configure(settings);
   settings = settings || {};
 
   // V2 metadata is signed and bound to the manifest baseUrl. Ignore persisted
@@ -1066,8 +1067,8 @@ function normalizeTrackIdentityTitle(value) {
 }
 
 function trackTitlesMatch(expected, found) {
-  expected = stripTrackTitleAnnotations(expected);
-  found = stripTrackTitleAnnotations(found);
+  expected = stripTrackTitleAnnotations(trackVersions.title(expected));
+  found = stripTrackTitleAnnotations(trackVersions.title(found));
   var a = normalizeLooseTitle(expected);
   var b = normalizeLooseTitle(found);
   if (a && a === b) return true;
@@ -1154,11 +1155,19 @@ function scoreTrackCandidate(query, track) {
   return score;
 }
 
-function selectBestSearchTrack(tracks, isrc, trackName, artistName, expectedDurationMs) {
+function selectBestSearchTrack(tracks, isrc, trackName, artistName, expectedDurationMs, strictHiRes) {
+  function describeQobuzEdition(track) {
+    return {
+      name: trackDisplayTitle(track), artists: trackArtistName(track),
+      duration_ms: trackDurationMs(track), explicit: track.parental_warning === true,
+      qualityMismatch: strictHiRes && qobuzHiResState(track) === false
+    };
+  }
   if (!tracks || !tracks.length) return null;
 
   var normalizedISRC = String(isrc || "").trim().toUpperCase();
   if (normalizedISRC) {
+    tracks = trackVersions.order(tracks, trackName, describeQobuzEdition);
     var identifiedTrack = null;
     for (var i = 0; i < tracks.length; i++) {
       if (tracks[i] && tracks[i].id &&
@@ -1189,7 +1198,7 @@ function selectBestSearchTrack(tracks, isrc, trackName, artistName, expectedDura
       }
       return Number(a.id || 0) - Number(b.id || 0);
     });
-    return matches[0];
+    return trackVersions.order(matches, trackName, describeQobuzEdition)[0];
   }
 
   return null;
@@ -2348,7 +2357,7 @@ function preferredLookupError(previous, current) {
   return current;
 }
 
-function findVerifiedSearchTrack(isrc, trackName, artistName, expectedDurationMs, albumName, albumArtistName) {
+function findVerifiedSearchTrack(isrc, trackName, artistName, expectedDurationMs, albumName, albumArtistName, strictHiRes) {
   var queries = [];
   var seen = {};
   uniquePush(queries, (String(trackName || "") + " " + String(artistName || "")).trim(), seen);
@@ -2367,7 +2376,7 @@ function findVerifiedSearchTrack(isrc, trackName, artistName, expectedDurationMs
   var albumTitle = albumSearchTitle(albumName) || String(albumName || "").trim();
   if (albumTitle) {
     best = findVerifiedSourceAlbumTrack(isrc, trackName, artistName, expectedDurationMs,
-      albumTitle, albumArtistName, true);
+      albumTitle, albumArtistName, true, strictHiRes);
     if (best) return best;
   }
   var queryCount = albumTitle ? Math.min(queries.length, 1) : queries.length;
@@ -2375,7 +2384,7 @@ function findVerifiedSearchTrack(isrc, trackName, artistName, expectedDurationMs
     if (ensureNotCancelled()) throw new Error("download cancelled");
     try {
       searchTracksWithFallback(queries[i], 8, function(tracks) {
-        best = selectBestSearchTrack(tracks, isrc, trackName, artistName, expectedDurationMs);
+        best = selectBestSearchTrack(tracks, isrc, trackName, artistName, expectedDurationMs, strictHiRes);
         return best !== null;
       }, albumTitle ? 1 : 3);
       if (best) {
@@ -2397,7 +2406,7 @@ function findVerifiedSearchTrack(isrc, trackName, artistName, expectedDurationMs
     best = null;
     try {
       best = findVerifiedSourceAlbumTrack(isrc, trackName, artistName, expectedDurationMs,
-        albumTitle, albumArtistName, false);
+        albumTitle, albumArtistName, false, strictHiRes);
     } catch (albumError) {
       if (isTerminalLookupError(albumError)) throw albumError;
       lastError = preferredLookupError(lastError, albumError);
@@ -2408,7 +2417,7 @@ function findVerifiedSearchTrack(isrc, trackName, artistName, expectedDurationMs
     for (var fallbackIndex = 0; fallbackIndex < queries.length; fallbackIndex++) {
       try {
         searchTracksWithFallback(queries[fallbackIndex], 8, function(tracks) {
-          best = selectBestSearchTrack(tracks, isrc, trackName, artistName, expectedDurationMs);
+          best = selectBestSearchTrack(tracks, isrc, trackName, artistName, expectedDurationMs, strictHiRes);
           return best !== null;
         });
         if (best) return best;
@@ -2425,15 +2434,16 @@ function findVerifiedSearchTrack(isrc, trackName, artistName, expectedDurationMs
 
 // Validate cached albums first for subsequent tracks in the same release.
 function findVerifiedSourceAlbumTrack(isrc, trackName, artistName, expectedDurationMs,
-  albumTitle, albumArtistName, cachedOnly) {
+  albumTitle, albumArtistName, cachedOnly, strictHiRes) {
   var releaseKey = "source-release:" + JSON.stringify([
-    normalizeSearchText(albumTitle), normalizeSearchText(albumArtistName)
+    normalizeSearchText(albumTitle), normalizeSearchText(albumArtistName),
+    trackVersions.preference(trackName), !!strictHiRes
   ]);
   var knownAlbumID = metadataCacheGet(releaseKey);
   if (knownAlbumID && metadataCacheGet("album:" + knownAlbumID)) {
     if (ensureNotCancelled()) throw new Error("download cancelled");
     var knownTracks = selectTracksFromAlbumSearch(trackName, [{ id: knownAlbumID }], 0);
-    var knownMatch = selectBestSearchTrack(knownTracks, isrc, trackName, artistName, expectedDurationMs);
+    var knownMatch = selectBestSearchTrack(knownTracks, isrc, trackName, artistName, expectedDurationMs, strictHiRes);
     if (knownMatch) return knownMatch;
   }
   var albumQueries = [];
@@ -2469,7 +2479,7 @@ function findVerifiedSourceAlbumTrack(isrc, trackName, artistName, expectedDurat
         });
       }
       var candidates = selectTracksFromAlbumSearch(trackName, summaries, 0);
-      var best = selectBestSearchTrack(candidates, isrc, trackName, artistName, expectedDurationMs);
+      var best = selectBestSearchTrack(candidates, isrc, trackName, artistName, expectedDurationMs, strictHiRes);
       if (best) {
         // Soundtracks have different singers on each song. Remember the
         // verified release independently of the singer-qualified search query.
@@ -2506,7 +2516,7 @@ function searchOne(query, filter, limit) {
       });
       if (formattedTrack) trackResults.push(formattedTrack);
     }
-    return trackResults;
+    return trackVersions.order(trackResults, cleanQuery);
   }
 
   if (normalizedFilter === "artist") {
@@ -3028,7 +3038,7 @@ function checkAvailability(isrc, trackName, artistName, options) {
     }
 
     var best = findVerifiedSearchTrack(isrc, trackName, artistName, expectedDurationMs,
-      options.track && options.track.album_name, options.track && options.track.album_artist);
+      options.track && options.track.album_name, options.track && options.track.album_artist, availabilityStrictHiRes(options));
     if (!best || !best.id) {
       return {
         available: false,
@@ -3317,6 +3327,83 @@ function completeGrant() {
   }
   return result;
 }
+
+// BEGIN generated from scripts/track_versions.js
+// Rank only equivalent tracks within a search page. Keep provider ranking for
+// all other results, and never mutate cached arrays or the tracks themselves.
+var trackVersions = (function () {
+  var preferExplicit = true;
+  var suffix = /(?:\s*[(\[]\s*(explicit|clean)(?:\s+(?:version|edit))?\s*[)\]]|\s+[-\u2013\u2014]\s+(explicit|clean)(?:\s+(?:version|edit))?)\s*$/i;
+
+  function configure(config) {
+    var settings = (config && config.settings) || config || {};
+    preferExplicit = settings.preferExplicit !== false;
+  }
+
+  function title(value) {
+    var text = String(value || "").trim();
+    return text.replace(suffix, "").trim() || text;
+  }
+
+  function label(value) {
+    var match = suffix.exec(String(value || ""));
+    return match ? (match[1] || match[2]).toLowerCase() : "";
+  }
+
+  function key(value) {
+    return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+  }
+
+  function preference(query) {
+    return label(query) || (preferExplicit ? "explicit" : "clean");
+  }
+
+  function order(rows, query, describe) {
+    if (!Array.isArray(rows) || rows.length < 2) return rows;
+    var wanted = preference(query);
+    var groups = Object.create(null);
+    var result = rows.slice();
+    rows.forEach(function (row, index) {
+      if (!row || (row.item_type && row.item_type !== "track")) return;
+      var track = describe ? describe(row) : row;
+      if (!track || !track.name || !track.artists) return;
+      var artist = key(track.artists);
+      var name = key(title(track.name));
+      if (!artist || !name) return;
+      var id = JSON.stringify([artist, name]);
+      var buckets = groups[id] || (groups[id] = []);
+      var ms = Number(track.duration_ms || 0);
+      var group = buckets.find(function (item) {
+        return !ms || !item.min || (ms >= item.max - 5000 && ms <= item.min + 5000);
+      });
+      if (!group) {
+        group = { min: ms, max: ms, slots: [], tracks: [] };
+        buckets.push(group);
+      }
+      if (ms > 0) {
+        group.min = Math.min(group.min || ms, ms);
+        group.max = Math.max(group.max, ms);
+      }
+      var rating = track.explicit === true ? "explicit" : track.clean === true ? "clean" : label(track.name);
+      var rank = rating === wanted ? 2 : wanted === "clean" && !rating ? 1 : 0;
+      // A hard quality requirement takes precedence over a preference.
+      if (track.qualityMismatch === true) rank -= 3;
+      group.slots.push(index);
+      group.tracks.push({ row: row, rank: rank, index: index });
+    });
+    Object.keys(groups).forEach(function (id) {
+      groups[id].forEach(function (group) {
+        if (group.slots.length < 2) return;
+        group.tracks.sort(function (a, b) { return b.rank - a.rank || a.index - b.index; });
+        group.slots.forEach(function (slot, i) { result[slot] = group.tracks[i].row; });
+      });
+    });
+    return result;
+  }
+
+  return { configure: configure, title: title, preference: preference, order: order };
+})();
+// END generated track versions
 
 registerExtension({
   initialize: initialize,

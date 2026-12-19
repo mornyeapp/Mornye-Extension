@@ -3571,9 +3571,18 @@ function downloadMatchValue(value) {
     .replace(/[^a-z0-9\u0080-\uffff]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
+function describeSearchEdition(item) {
+  return {
+    name: item.name || item.title,
+    artists: item.artists || item.artist,
+    duration_ms: Number(item.duration_ms || 0) || (Number(item.duration || 0) || 0) * 1000,
+    explicit: item.explicit === true
+  };
+}
+
 function downloadRecordingMatches(trackName, artistName, durationMs, candidate) {
-  var titleKey = downloadMatchValue(stripTrackTitleAnnotations(trackName));
-  if (!titleKey || titleKey !== downloadMatchValue(stripTrackTitleAnnotations(candidate.name || candidate.title))) return false;
+  var titleKey = downloadMatchValue(stripTrackTitleAnnotations(trackVersions.title(trackName)));
+  if (!titleKey || titleKey !== downloadMatchValue(stripTrackTitleAnnotations(trackVersions.title(candidate.name || candidate.title)))) return false;
   if (artistName) {
     var artistText = " " + downloadMatchValue(candidate.artists) + " ";
     var artists = String(artistName).split(/[,;&]|\s+(?:and|feat\.?|ft\.?|featuring|x)\s+/i);
@@ -6092,8 +6101,86 @@ function getHomeFeed() {
   }
 }
 
+// BEGIN generated from scripts/track_versions.js
+// Rank only equivalent tracks within a search page. Keep provider ranking for
+// all other results, and never mutate cached arrays or the tracks themselves.
+var trackVersions = (function () {
+  var preferExplicit = true;
+  var suffix = /(?:\s*[(\[]\s*(explicit|clean)(?:\s+(?:version|edit))?\s*[)\]]|\s+[-\u2013\u2014]\s+(explicit|clean)(?:\s+(?:version|edit))?)\s*$/i;
+
+  function configure(config) {
+    var settings = (config && config.settings) || config || {};
+    preferExplicit = settings.preferExplicit !== false;
+  }
+
+  function title(value) {
+    var text = String(value || "").trim();
+    return text.replace(suffix, "").trim() || text;
+  }
+
+  function label(value) {
+    var match = suffix.exec(String(value || ""));
+    return match ? (match[1] || match[2]).toLowerCase() : "";
+  }
+
+  function key(value) {
+    return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+  }
+
+  function preference(query) {
+    return label(query) || (preferExplicit ? "explicit" : "clean");
+  }
+
+  function order(rows, query, describe) {
+    if (!Array.isArray(rows) || rows.length < 2) return rows;
+    var wanted = preference(query);
+    var groups = Object.create(null);
+    var result = rows.slice();
+    rows.forEach(function (row, index) {
+      if (!row || (row.item_type && row.item_type !== "track")) return;
+      var track = describe ? describe(row) : row;
+      if (!track || !track.name || !track.artists) return;
+      var artist = key(track.artists);
+      var name = key(title(track.name));
+      if (!artist || !name) return;
+      var id = JSON.stringify([artist, name]);
+      var buckets = groups[id] || (groups[id] = []);
+      var ms = Number(track.duration_ms || 0);
+      var group = buckets.find(function (item) {
+        return !ms || !item.min || (ms >= item.max - 5000 && ms <= item.min + 5000);
+      });
+      if (!group) {
+        group = { min: ms, max: ms, slots: [], tracks: [] };
+        buckets.push(group);
+      }
+      if (ms > 0) {
+        group.min = Math.min(group.min || ms, ms);
+        group.max = Math.max(group.max, ms);
+      }
+      var rating = track.explicit === true ? "explicit" : track.clean === true ? "clean" : label(track.name);
+      var rank = rating === wanted ? 2 : wanted === "clean" && !rating ? 1 : 0;
+      // A hard quality requirement takes precedence over a preference.
+      if (track.qualityMismatch === true) rank -= 3;
+      group.slots.push(index);
+      group.tracks.push({ row: row, rank: rank, index: index });
+    });
+    Object.keys(groups).forEach(function (id) {
+      groups[id].forEach(function (group) {
+        if (group.slots.length < 2) return;
+        group.tracks.sort(function (a, b) { return b.rank - a.rank || a.index - b.index; });
+        group.slots.forEach(function (slot, i) { result[slot] = group.tracks[i].row; });
+      });
+    });
+    return result;
+  }
+
+  return { configure: configure, title: title, preference: preference, order: order };
+})();
+// END generated track versions
+
 registerExtension({
   initialize: function (settings) {
+    trackVersions.configure(settings);
     settings = settings || {};
     var homeCountry = String(readSetting(settings, "homeCountry", "ID"))
       .trim()
@@ -6139,7 +6226,7 @@ registerExtension({
   customSearch: function (query, options) {
     L("info", "customSearch", query, "options:", JSON.stringify(options));
     try {
-      return customSearchSync(query, options);
+      return trackVersions.order(customSearchSync(query, options), query);
     } catch (e) {
       L("error", "customSearch fatal", String(e));
       return [];
@@ -6190,15 +6277,10 @@ registerExtension({
           return { available: false, reason: "download cancelled" };
         }
         var results = performSearchSync(queries[queryIndex], YT_SEARCH_PARAMS.tracks) || [];
+        results = trackVersions.order(results, trackName, describeSearchEdition);
         for (var i = 0; i < results.length; i++) {
           var item = results[i];
-          // Search rows name the artist and length their own way.
-          var candidate = item && {
-            name: item.name || item.title,
-            artists: item.artists || item.artist,
-            duration_ms: Number(item.duration_ms || 0) ||
-              (Number(item.duration || 0) || 0) * 1000,
-          };
+          var candidate = item && describeSearchEdition(item);
           if (item && item.id && (item.item_type === "track" || item.type === "track") &&
               downloadRecordingMatches(trackName, artistName, durationMs, candidate)) {
             L("info", "[YTMusic] Found verified track:", item.id, candidate.name);
