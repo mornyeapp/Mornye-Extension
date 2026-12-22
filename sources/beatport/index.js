@@ -16,7 +16,7 @@
     error.needsVerification = !!verify;
     error.code = String(data.code || response.code || "");
     error.status = response.statusCode || response.status || 0;
-    error.retryAfterSeconds = Math.max(0, Number(data.retry_after_seconds || response.retryAfterSeconds || 0));
+    error.retryAfterSeconds = Math.max(0, Number(response.retryAfterSeconds || data.retry_after_seconds || data.retry_after || 0));
     error.retryable = !!(data.retryable || response.retryable);
     throw error;
   }
@@ -202,6 +202,7 @@
         actual_extension: ext, output_extension: ext, requires_container_conversion: false });
     } catch (e) {
       return { success: false, error_message: e.message, error_type: e.needsVerification ? "verification_required" :
+        e.status === 429 && e.code === "V2_BUSY" ? "server_busy" :
         e.status === 429 ? "rate_limited" : e.code === "QUALITY_UNAVAILABLE" ? "quality_unavailable" : e.retryable || e.status === 503 ? "api_error" : "runtime_error",
         retry_after_seconds: e.retryAfterSeconds || 0 };
     }

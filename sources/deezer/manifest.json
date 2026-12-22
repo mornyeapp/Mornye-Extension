@@ -1,14 +1,14 @@
 {
   "name": "deezer",
   "displayName": "Deezer",
-  "version": "1.3.13",
+  "version": "1.3.15",
   "description": "Deezer metadata and lossless Hi-Res downloads, with audio quality measured from each downloaded file and complete release metadata.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
     "metadata_provider",
     "download_provider"
   ],
-  "minAppVersion": "4.9.1",
+  "minAppVersion": "5.6.0",
   "requiredRuntimeFeatures": [
     "signedSession@1",
     "sessionGrant@1",
@@ -16,6 +16,8 @@
     "preparedContext@1"
   ],
   "signedSession": {
+    "sharedDeviceVerification": true,
+    "proofOfWork": true,
     "namespace": "zarz-v2",
     "baseUrl": "https://api.zarz.moe/v2",
     "appVersion": "deezer@1.3.5",
@@ -24,6 +26,7 @@
     "headerPrefix": "X-Zarz-",
     "timeWindowSeconds": 300,
     "endpoints": {
+      "tickets": "/tickets",
       "bootstrap": "/bootstrap",
       "challenge": "/challenge",
       "exchange": "/session/exchange",

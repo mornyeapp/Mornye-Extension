@@ -1,20 +1,22 @@
 {
   "name": "tidal-web",
   "displayName": "Tidal",
-  "version": "1.2.23",
+  "version": "1.2.25",
   "description": "TIDAL metadata and search provider for Mornye using TIDAL public web endpoints.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
     "metadata_provider",
     "download_provider"
   ],
-  "minAppVersion": "4.9.0",
+  "minAppVersion": "5.6.0",
   "requiredRuntimeFeatures": [
     "signedSession@3",
     "sessionGrant@1",
     "downloadSegments@1"
   ],
   "signedSession": {
+    "sharedDeviceVerification": true,
+    "proofOfWork": true,
     "namespace": "zarz-v2",
     "baseUrl": "https://api.zarz.moe/v2",
     "appVersion": "tidal-web@1.2.5",
@@ -23,6 +25,7 @@
     "headerPrefix": "X-Zarz-",
     "timeWindowSeconds": 300,
     "endpoints": {
+      "tickets": "/tickets",
       "bootstrap": "/bootstrap",
       "challenge": "/challenge",
       "exchange": "/session/exchange",
@@ -79,6 +82,7 @@
   "capabilities": {
     "downloadFallbackTier": "lossless",
     "networkTimeoutSeconds": 15,
+    "downloadResolutionTimeoutSeconds": 105,
     "requiresNativeContainerConversion": true,
     "downloadTransfer": {
       "maxAttempts": 4,

@@ -25,7 +25,7 @@ function result(q = 'lossless') { return { track: raw, requested_quality: q, ful
  audio: { codec: q === 'lossless' ? 'flac' : 'aac', bit_depth: q === 'lossless' ? 16 : null, sample_rate: 44100 }, size: 100,
  download_url: 'https://api.zarz.moe/v2/media/btp/' + 'a'.repeat(48) + '?token=abc.def', expires_at: new Date(Date.now() + 3500000).toISOString() }; }
 test('manifest uses Mornye 5.3 signed sessions and host callback; no credentials or direct provider networking', () => {
- assert.equal(manifest.minAppVersion, '5.3.0'); assert.equal(manifest.signedSession.appVersion, 'beatport@1.0.0');
+ assert.equal(manifest.minAppVersion, '5.6.0'); assert.equal(manifest.signedSession.appVersion, 'beatport@1.0.0');
  assert.equal(manifest.signedSession.callbackUrl, undefined); assert.deepEqual(manifest.qualityOptions.map(q => q.id), ['LOSSLESS', 'HIGH']);
  assert.ok(!manifest.permissions.network.includes('api.beatport.com')); assert.doesNotMatch(source, /Bearer |client_secret|access_token|refresh_token|@edugit/);
 });

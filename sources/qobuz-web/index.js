@@ -17,7 +17,6 @@ var CONFIG = {
   negativeCacheTtlMs: 30 * 1000,
   previewCacheTtlMs: 60 * 60 * 1000,
   metadataCacheMaxEntries: 500,
-  maxDownloadAttempts: 5,
   metadataAttempts: 3,
   retryBaseDelayMs: 250,
   retryMaxDelayMs: 4000,
@@ -633,7 +632,7 @@ function throwIfVerificationRequired(response) {
   }
 }
 
-function signedJSON(method, path, body, headers) {
+function signedJSON(method, path, body, headers, checkContent) {
   if (typeof session === "undefined" || !session || typeof session.signedFetch !== "function") {
     throw new Error("signed session runtime is not available");
   }
@@ -642,6 +641,7 @@ function signedJSON(method, path, body, headers) {
   if (!response || response.error) {
     var error = response && response.error ? response.error : "signed request failed";
     var signedError = new Error(error);
+    signedError.statusCode = Number(response && response.statusCode || 0);
     signedError.retryAfterMs = retryAfterMilliseconds(response);
     signedError.retryMode = response && response.retryMode ? String(response.retryMode) : "";
     signedError.retryable = !!(response && response.retryable);
@@ -650,11 +650,18 @@ function signedJSON(method, path, body, headers) {
   }
   if (response.statusCode !== 200) {
     var statusError = new Error("HTTP " + response.statusCode + " for " + path + summarizeErrorBody(response.body));
+    statusError.statusCode = response.statusCode;
     statusError.retryAfterMs = retryAfterMilliseconds(response);
     statusError.retryMode = response.retryMode ? String(response.retryMode) : "";
     statusError.retryable = !!response.retryable;
     statusError.code = response.code ? String(response.code) : "";
     throw statusError;
+  }
+  if (checkContent) {
+    if (getHeaderValue(response.headers, "Content-Type").toLowerCase().indexOf("application/json") < 0) {
+      throw new Error("Qobuz download API returned non-JSON response");
+    }
+    if (isCloudflareChallenge(response.body)) throw new Error("Cloudflare challenge");
   }
   return JSON.parse(response.body || "{}");
 }
@@ -696,6 +703,7 @@ function signedTicket(provider, type, id) {
 }
 
 function isVerificationRequiredError(error) {
+  if (error && (error.needsVerification || typeof error.statusCode === "number")) return !!error.needsVerification;
   var message = String(error && error.message || error || "");
   return message.indexOf("VERIFY_REQUIRED") >= 0 || message.indexOf("verification_required") >= 0;
 }
@@ -2791,99 +2799,24 @@ function providerRequestURL(provider, trackID, qualityCode) {
 
 function fetchProviderDownloadInfo(provider, trackID, qualityCode) {
   if (provider && provider.custom) return fetchCustomDownloadInfo(provider, trackID, qualityCode);
-  var attempts = CONFIG.maxDownloadAttempts;
-  var lastError = null;
+  if (ensureNotCancelled()) throw new Error("download cancelled");
+  // Bind the ticket to the exact URL in the body. Only the host may
+  // replay this signed operation, as it also owns the issuing session.
   var trackURL = CONFIG.openBaseURL + "/track/" + String(trackID || "").trim();
-  var ticketID = "";
-  for (var attempt = 0; attempt < attempts; attempt++) {
-    if (ensureNotCancelled()) {
-      throw new Error("download cancelled");
-    }
-
-    try {
-      // The ticket resource_hash must match what the server hashes at consume
-      // time. The download body below sends `url`, and the server's /v2/dl/qbz
-      // handler derives the hash from `body.url || body.id || body.asin` (so it
-      // uses the URL). Minting with the bare trackID produced a different hash
-      // and every download failed with "Ticket resource mismatch" (403).
-      if (!ticketID) ticketID = signedTicket("qbz", "track", trackURL);
-      var response = session.signedFetch("POST", providerRequestURL(provider, trackID, qualityCode), {
-        quality: mapMusicDLQuality(qualityCode),
-        upload_to_r2: false,
-        id: String(trackID || "").trim(),
-        type: "track",
-        url: trackURL
-      }, {
-        "X-Zarz-Ticket": ticketID
-      });
-      throwIfVerificationRequired(response);
-
-      if (!response || response.error) {
-        var responseError = new Error(response && response.error ? response.error : "request failed");
-        responseError.retryAfterMs = retryAfterMilliseconds(response);
-        responseError.retryMode = response && response.retryMode ? String(response.retryMode) : "";
-        responseError.retryable = !!(response && response.retryable);
-        responseError.code = response && response.code ? String(response.code) : "";
-        throw responseError;
-      }
-
-      if (response.statusCode === 429 || response.statusCode >= 500) {
-        var retryableStatusError = new Error("HTTP " + response.statusCode + summarizeErrorBody(response.body));
-        retryableStatusError.retryAfterMs = retryAfterMilliseconds(response);
-        retryableStatusError.retryMode = response.retryMode ? String(response.retryMode) : "";
-        retryableStatusError.retryable = !!response.retryable;
-        retryableStatusError.code = response.code ? String(response.code) : "";
-        throw retryableStatusError;
-      }
-
-      if (response.statusCode !== 200) {
-        throw new Error("HTTP " + response.statusCode + summarizeErrorBody(response.body));
-      }
-
-      var contentType = getHeaderValue(response.headers, "Content-Type").toLowerCase();
-      if (contentType.indexOf("application/json") < 0) {
-        throw new Error("Qobuz download API returned non-JSON response");
-      }
-
-      if (isCloudflareChallenge(response.body)) {
-        throw new Error("Cloudflare challenge");
-      }
-
-      var payload = JSON.parse(response.body);
-      var info = parseDownloadInfo(payload);
-      info.provider = provider.name;
-      info.qualityCode = qualityCode;
-      info.candidateKey = provider.name + "@" + qualityCode;
-      return info;
-    } catch (e) {
-      if (isVerificationRequiredError(e)) throw e;
-      lastError = e;
-      var message = String(e && e.message ? e.message : e).toLowerCase();
-      var retryMode = String(e && e.retryMode || "");
-      var retryable = !!(e && e.retryable) ||
-        message.indexOf("timeout") >= 0 ||
-        message.indexOf("http 429") >= 0 ||
-        message.indexOf("http 5") >= 0 ||
-        message.indexOf("connection") >= 0 ||
-        message.indexOf("cloudflare") >= 0;
-      if (retryMode === "same_operation" || retryMode === "none" ||
-          (retryMode && retryMode !== "new_ticket" && retryMode !== "poll_existing")) {
-        retryable = false;
-      }
-      if (e && e.code && !e.retryable) retryable = false;
-      if (!retryable || attempt === attempts - 1) {
-        break;
-      }
-      // poll_existing keeps the ticket that owns the provider operation.
-      // Every other retry must mint a fresh one-use ticket.
-      if (retryMode !== "poll_existing") ticketID = "";
-      if (!waitBeforeRetry(attempt, Number(e && e.retryAfterMs || 0))) {
-        throw new Error("download cancelled");
-      }
-    }
-  }
-
-  throw lastError || new Error("provider request failed");
+  var ticketID = signedTicket("qbz", "track", trackURL);
+  if (ensureNotCancelled()) throw new Error("download cancelled");
+  var payload = signedJSON("POST", providerRequestURL(provider, trackID, qualityCode), {
+    quality: mapMusicDLQuality(qualityCode),
+    upload_to_r2: false,
+    id: String(trackID || "").trim(),
+    type: "track",
+    url: trackURL
+  }, { "X-Zarz-Ticket": ticketID }, true);
+  var info = parseDownloadInfo(payload);
+  info.provider = provider.name;
+  info.qualityCode = qualityCode;
+  info.candidateKey = provider.name + "@" + qualityCode;
+  return info;
 }
 
 function resolveDownloadInfo(trackID, requestedQuality, rejectedCandidates, strict) {
@@ -2909,6 +2842,11 @@ function resolveDownloadInfo(trackID, requestedQuality, rejectedCandidates, stri
       } catch (e) {
         if (isVerificationRequiredError(e)) throw e;
         var message = e && e.message ? e.message : String(e);
+        // A quality change is a separate billable operation. Only repeat a
+        // signed lookup when the gateway confirms catalog or tier absence.
+        if (!CONFIG.downloadProviders[j].custom &&
+            (e.retryable || !(/^(QUALITY|CODEC|TRACK)_(UNAVAILABLE|NOT_AVAILABLE|NOT_FOUND)$/.test(e.code || "") ||
+              (!e.code && /^(?:HTTP 404\b|(?:Requested )?(?:quality|track) (?:unavailable|not found))/i.test(message))))) throw e;
         errors.push(candidateKey + ": " + message);
       }
     }
@@ -3252,7 +3190,9 @@ function download(trackID, quality, outputPath, onProgress, options) {
     return {
       success: false,
       error_message: errorMessage,
-      error_type: isVerificationRequiredError(e) ? "verification_required" : "runtime_error"
+      error_type: isVerificationRequiredError(e) ? "verification_required" :
+        e.statusCode === 429 ? (e.code === "V2_BUSY" ? "server_busy" : "rate_limited") : "runtime_error",
+      retry_after_seconds: Math.ceil(Number(e.retryAfterMs || 0) / 1000)
     };
   }
 }

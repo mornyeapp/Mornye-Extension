@@ -132,12 +132,13 @@ function signedJSON(method, path, body, headers) {
     throw new Error("signed session runtime is not available");
   }
   var response = session.signedFetch(method, path, body || null, headers || {});
-  if (!response || response.error || response.needsVerification) {
-    var error = response && response.error ? response.error : "signed request failed";
-    throw new Error(error);
-  }
-  if (response.statusCode !== 200) {
-    throw new Error("HTTP " + response.statusCode + " for " + path);
+  if (!response || response.error || response.needsVerification || response.statusCode !== 200) {
+    var error = new Error(response && response.error || "signed request failed");
+    error.needsVerification = !!(response && response.needsVerification);
+    error.limited = !!(response && response.statusCode === 429);
+    error.busy = error.limited && response.code === "V2_BUSY";
+    error.retryAfterSeconds = Number(response && response.retryAfterSeconds || 0);
+    throw error;
   }
   return JSON.parse(response.body || "{}");
 }
@@ -1478,7 +1479,9 @@ function download(trackID, quality, outputPath, onProgress, options) {
     return {
       success: false,
       error_message: "Failed to resolve Deezer download: " + resolveError,
-      error_type: resolveError.indexOf("VERIFY_REQUIRED") >= 0 ? "verification_required" : "api_error"
+      error_type: e2.needsVerification ? "verification_required" :
+        e2.busy ? "server_busy" : e2.limited ? "rate_limited" : "api_error",
+      retry_after_seconds: e2.retryAfterSeconds || 0
     };
   }
 

@@ -26,8 +26,8 @@ function load(respond, overrides = {}) {
       isDownloadCancelled: () => false,
       ...overrides,
     },
-    session: { signedFetch(method, url, body, headers) {
-      calls.push({ method, url, body, headers });
+    session: { signedFetch(method, url, body, headers, timeoutMs) {
+      calls.push({ method, url, body, headers, timeoutMs });
       if (url === '/tickets') return ok({ ticket_id: `ticket-${++ticketCount}` });
       return respond({ method, url, body, headers }, calls);
     } },
@@ -232,6 +232,8 @@ for (const failure of [
 
 for (const failure of [
   { error: 'network timeout' },
+  { error: 'connection reset' },
+  { error: 'HTTP 504', statusCode: 504 },
   { error: 'Atmos manifest payload missing attributes' },
   { error: 'Download API payload missing manifest' },
   { error: 'Download API returned no data' },
@@ -239,28 +241,28 @@ for (const failure of [
   test(`ambiguous failure does not downgrade: ${failure.error}`, () => {
     const app = load(() => failure);
     assert.throws(() => app.fetch(), /without confirmation/);
-    assert.equal(app.mediaCalls().length, 5);
+    assert.equal(app.mediaCalls().length, 1);
+    assert.equal(app.ticketCount(), 1);
+    assert.deepEqual(app.sleeps, []);
     assert.ok(app.qualities().every(quality => quality === 'DOLBY_ATMOS'));
   });
 }
 
 for (const retryMode of ['poll_existing', 'new_ticket']) {
-  test(`${retryMode} observes Retry-After and ticket identity`, () => {
+  test(`unsupported ${retryMode} cannot authorize a new request`, () => {
     let attempt = 0;
     const app = load(() => ++attempt === 1
       ? { statusCode: 429, error: 'Operation pending', code: 'OPERATION_PENDING', retryable: true, retryMode, retryAfterSeconds: 2 }
       : flac());
-    assert.equal(app.fetch('HI_RES_LOSSLESS').resolvedQuality, 'HI_RES_LOSSLESS');
-    assert.equal(app.sleeps.length, 1);
-    assert.ok(app.sleeps[0] >= 2000);
-    assert.equal(app.ticketCount(), retryMode === 'poll_existing' ? 1 : 2);
-    const tickets = app.mediaCalls().map(call => call.headers['X-Zarz-Ticket']);
-    assert.equal(tickets[0] === tickets[1], retryMode === 'poll_existing');
+    assert.throws(() => app.fetch('HI_RES_LOSSLESS'));
+    assert.deepEqual(app.sleeps, []);
+    assert.equal(app.ticketCount(), 1);
+    assert.equal(attempt, 1);
   });
 }
 
 test('Retry-After beyond remaining budget stops without sleeping or retrying early', () => {
-  const app = load(() => ({ statusCode: 429, error: 'Operation pending', code: 'OPERATION_PENDING', retryable: true, retryMode: 'poll_existing', retryAfterSeconds: 120 }), {
+  const app = load(() => ({ statusCode: 429, code: 'V2_BUSY', retryAfterSeconds: 120 }), {
     getResolutionRemainingMs: () => 60000,
   });
   assert.throws(() => app.fetch(), error => error.code === 'RESOLUTION_TIMEOUT' && error.retryAfterMs === 120000);
@@ -276,9 +278,49 @@ test('verification flag stops immediately even with nonstandard error message', 
 });
 
 test('cancellation during wait stops without a second request or quality fallback', () => {
-  const app = load(() => ({ error: 'network timeout' }), { sleep: () => false });
+  const app = load(() => ({ statusCode: 429, code: 'V2_BUSY' }), { sleep: () => false });
   assert.throws(() => app.fetch(), /download cancelled/);
   assert.equal(app.mediaCalls().length, 1);
+});
+
+test('twelve pre-admission rejections across three downloads use three tickets', () => {
+  let attempts = 0;
+  const app = load(() => ++attempts % 5 === 0 ? flac('LOSSLESS') : {
+    statusCode: 429, code: 'V2_BUSY', retry_after: 2,
+  });
+  for (const id of ['100', '101', '102']) {
+    assert.equal(app.context.fetchDownloadInfo(id, 'LOSSLESS').resolvedQuality, 'LOSSLESS');
+    const calls = app.mediaCalls().filter(call => call.body.id === id);
+    assert.equal(calls.length, 5);
+    assert.equal(new Set(calls.map(call => call.headers['X-Zarz-Ticket'])).size, 1);
+    assert.equal(new Set(calls.map(call => JSON.stringify(call.body))).size, 1);
+  }
+  assert.equal(app.ticketCount(), 3);
+  assert.equal(app.sleeps.length, 12);
+  assert.ok(app.sleeps.every(ms => ms >= 2000));
+  assert.ok(app.calls.every(call => call.timeoutMs === (call.url === '/tickets' ? 20000 : 40000)));
+});
+
+test('no nested retry after native busy exhaustion, explicit refusal or quota', () => {
+  for (const failure of [
+    { code: 'V2_BUSY', retryHandled: true },
+    { code: 'V2_BUSY', retryMode: 'none' },
+    { code: 'V2_BUSY', retryable: false },
+    { code: 'RATE_LIMITED', retry_after_seconds: 86400 },
+  ]) {
+    const app = load(() => ({ statusCode: 429, ...failure }));
+    assert.throws(() => app.fetch('LOSSLESS'));
+    assert.equal(app.ticketCount(), 1);
+    assert.equal(app.mediaCalls().length, 1);
+    assert.deepEqual(app.sleeps, []);
+  }
+});
+
+test('cancellation between issue and redemption does not submit the ticket', () => {
+  const app = load(() => flac(), { isDownloadCancelled: () => app.ticketCount() > 0 });
+  assert.throws(() => app.fetch(), /download cancelled/);
+  assert.equal(app.ticketCount(), 1);
+  assert.equal(app.mediaCalls().length, 0);
 });
 
 test('already cancelled lookup does not mint a ticket', () => {
@@ -290,7 +332,7 @@ test('already cancelled lookup does not mint a ticket', () => {
 test('explicitly retryable track unavailability does not confirm quality absence', () => {
   const app = load(() => ({ error: 'Requested quality unavailable', code: 'TRACK_UNAVAILABLE', retryable: true, retryMode: 'poll_existing' }));
   assert.throws(() => app.fetch(), /without confirmation/);
-  assert.equal(app.mediaCalls().length, 5);
+  assert.equal(app.mediaCalls().length, 1);
   assert.equal(app.ticketCount(), 1);
   assert.ok(app.qualities().every(quality => quality === 'DOLBY_ATMOS'));
 });
@@ -349,6 +391,8 @@ test('a short ticket rate limit is not remembered across tracks', () => {
     if (url === '/tickets') { ticketCalls++; return ticketCalls === 1 ? { statusCode: 429, error: 'slow down', retryAfterSeconds: 2 } : ok({ ticket_id: 't' + ticketCalls }); }
     return flac('LOSSLESS');
   };
-  assert.equal(app.fetch('LOSSLESS').resolvedQuality, 'LOSSLESS');
-  assert.ok(ticketCalls >= 2);
+  assert.throws(() => app.fetch('LOSSLESS'));
+  assert.equal(ticketCalls, 1);
+  assert.equal(app.context.fetchDownloadInfo('101', 'LOSSLESS').resolvedQuality, 'LOSSLESS');
+  assert.equal(ticketCalls, 2);
 });

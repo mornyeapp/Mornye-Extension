@@ -24,7 +24,7 @@ var CONFIG = {
 
 // Logged so an exported log names the running package. Kept equal to
 // manifest.json by tests/amazon_session.test.cjs.
-var EXTENSION_VERSION = "2.3.24";
+var EXTENSION_VERSION = "2.3.26";
 
 var USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
@@ -128,6 +128,7 @@ function amazonDownloadFailure(apiError) {
   if (errorCode === "RESOLUTION_TIMEOUT") errorType = "timeout";
   else if (errorCode === "CANCELLED" || /download cancelled/i.test(message)) errorType = "cancelled";
   else if (apiError && apiError.needsVerification) errorType = "verification_required";
+  else if (apiError && apiError.statusCode === 429 && errorCode === "V2_BUSY") errorType = "server_busy";
   else if (Number(apiError && apiError.statusCode || 0) === 429 || /RATE_LIMIT/.test(errorCode)) errorType = "rate_limited";
   else if (errorCode === "PROVIDER_AUTH_FAILED") errorType = "authentication_error";
   return {
@@ -171,17 +172,16 @@ function fetchWithRetry(requestFn, preserveErrors) {
       var hasContract = !!(e && (e.code || mode || typeof e.retryable === "boolean"));
       // The host owns same_operation retries. Never mint a new operation for
       // that mode, an unknown mode, or an explicitly terminal contract.
-      var retryable = hasContract
-        ? e.retryable === true && (mode === "new_ticket" || mode === "poll_existing")
-        : /timeout|reset|refused|eof|(?:status|http) 5\d\d|429/.test(lower);
+      var retryable = !hasContract && !preserveErrors &&
+        /timeout|reset|refused|eof|(?:status|http) 5\d\d|429/.test(lower);
       if ((e && e.needsVerification) || isAmazonUnavailable(e) || !retryable) {
-        L("warn", "[Amazon] Non-retryable error:", lower);
+        L("warn", "[Amazon] Non-retryable response", Number(e && e.statusCode || 0));
         if (preserveErrors) throw e;
         return null;
       }
       retryAfterMs = Math.max(0, Number(e && e.retryAfterMs || 0));
     }
-    L("warn", "[Amazon] Attempt " + (attempt + 1) + " failed:", String(lastError));
+    L("warn", "[Amazon] Attempt " + (attempt + 1) + " failed");
   }
   L("error", "[Amazon] All attempts failed:", String(lastError));
   if (preserveErrors && lastError) throw lastError;
@@ -3602,20 +3602,17 @@ function signedTicket(provider, type, id) {
   return ticketID;
 }
 
-function callZarzMedia(asin, codec, operation) {
-  operation = operation || {};
+function callZarzMedia(asin, codec) {
   if (!codec) codec = "flac";
   L("info", "[Amazon] Calling v2 signed download API for ASIN:", asin, "codec:", codec);
 
   var data;
   try {
-    if (!operation.ticketID) operation.ticketID = signedTicket("amazeamazeamaze", "track", asin);
+    var ticketID = signedTicket("amazeamazeamaze", "track", asin);
     data = signedJSON("POST", "/dl/amazeamazeamaze", { asin: asin, codec: codec }, {
-      "X-Zarz-Ticket": operation.ticketID
+      "X-Zarz-Ticket": ticketID
     });
-    operation.ticketID = "";
   } catch (e) {
-    if (!e || e.retryMode !== "poll_existing") operation.ticketID = "";
     if (e && e.needsVerification) {
       // Surface verification upward so download() can tag the result and the
       // app shows the in-app verification sheet.
@@ -4257,11 +4254,10 @@ registerExtension({
     L("info", "[Amazon] Downloading ASIN:", asin, "codec:", codec);
 
     var apiResult;
-    var operation = {};
     var catalogChecked = false;
     var requestMedia = function() {
       try {
-        return callZarzMedia(asin, codec, operation);
+        return callZarzMedia(asin, codec);
       } catch (error) {
         var code = String(error && error.code || "").toUpperCase();
         if (catalogChecked || Number(error && error.statusCode || 0) !== 404 ||
@@ -4308,10 +4304,9 @@ registerExtension({
         L("info", "[Amazon] Retrying resolved catalog ASIN after 404:", asin, "->", resolvedASIN);
         asin = resolvedASIN;
         webMetadata = resolvedMetadata;
-        operation = {};
         if (utils && typeof utils.isDownloadCancelled === "function" && utils.isDownloadCancelled()) throw amazonCancelledError();
         requireAmazonResolutionBudget(0, 0);
-        return callZarzMedia(asin, codec, operation);
+        return callZarzMedia(asin, codec);
       }
     };
     // The custom endpoint goes first; a failed lookup or transfer from it
@@ -4339,7 +4334,6 @@ registerExtension({
           if (codec === "ac4") throw codecError; // Never substitute stereo for an explicit Atmos request.
           L("info", "[Amazon] Codec", codec, "unavailable for ASIN:", asin, ": falling back to FLAC");
           codec = "flac";
-          operation = {};
           apiResult = fetchWithRetry(requestMedia, true);
         }
       } catch (apiError) {

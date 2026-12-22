@@ -2942,9 +2942,11 @@ function signedFailure(response) {
   error.needsVerification = !!verify;
   error.code = String(data.code || response.code || "");
   error.status = Number(response.statusCode || response.status || 0);
-  error.retryable = !!(data.retryable || response.retryable);
+  error.retryable = response.retryable === true || (response.retryable == null && data.retryable === true);
+  error.retryMode = String(response.retryMode || data.retry_mode || "");
+  error.retryHandled = response.retryHandled === true;
   error.retryAfterSeconds = Math.max(0, Number(
-    data.retry_after_seconds || response.retryAfterSeconds || 0
+    response.retryAfterSeconds || data.retry_after_seconds || data.retry_after || 0
   ));
   throw error;
 }
@@ -3086,6 +3088,7 @@ function validAppleMediaURL(value) {
 }
 
 function waitForAppleJob(jobID, onProgress) {
+  var retries = 0;
   for (var attempt = 0; attempt < 400; attempt++) {
     if (operationCancelled()) throw new Error("request cancelled");
     if (appleResolutionRemainingMs() <= APPLE_REQUEST_RESERVE_MS) throw appleStillPreparing();
@@ -3093,10 +3096,15 @@ function waitForAppleJob(jobID, onProgress) {
     try {
       status = signedJSON("GET", "/dl/app/status/" + encodeURIComponent(jobID), null, {});
     } catch (e) {
-      // The gateway marks a brief upstream 5xx on status as safe to repeat.
-      if (!e.retryable || e.needsVerification) throw e;
+      // A failed status check does not mean the job was lost. Let the host
+      // finish its retries and never submit another job for a polling error.
+      e.keepJob = e.status !== 404 && e.status !== 410;
+      if (!e.retryable || e.needsVerification || e.retryHandled ||
+          e.retryMode !== "same_operation" || e.status < 500 || retries >= 2) throw e;
+      retries++;
       var wait = e.retryAfterSeconds > 0 ? e.retryAfterSeconds * 1000 : 2000;
-      wait = Math.max(APPLE_JOB_POLL_MS, Math.min(APPLE_JOB_POLL_MAX_MS, wait));
+      wait = Math.max(APPLE_JOB_POLL_MS, wait);
+      if (wait > APPLE_JOB_POLL_MAX_MS) throw e;
       if (appleResolutionRemainingMs() <= wait + APPLE_REQUEST_RESERVE_MS) throw appleStillPreparing();
       if (!cancellableSleep(wait)) throw new Error("request cancelled");
       continue;
@@ -3132,7 +3140,7 @@ function finishAppleJob(trackID, quality, jobID, onProgress) {
   try {
     completed = waitForAppleJob(jobID, onProgress);
   } catch (e) {
-    if (!e.needsVerification && !e.retryable && !appleCancelled(e)) {
+    if (!e.keepJob && !e.needsVerification && !e.retryable && !appleCancelled(e)) {
       rememberAppleJob(trackID, quality, "");
     }
     throw e;
@@ -3150,7 +3158,7 @@ function resumeAppleJob(trackID, quality, onProgress) {
   try {
     return finishAppleJob(trackID, quality, jobID, onProgress);
   } catch (e) {
-    if (e.needsVerification || e.retryable || appleCancelled(e)) throw e;
+    if (e.keepJob || e.needsVerification || e.retryable || appleCancelled(e)) throw e;
   }
   return null;
 }
@@ -3283,7 +3291,7 @@ function appleErrorType(e) {
   if (e && e.needsVerification) return "verification_required";
   if (operationCancelled() || /cancel/i.test(String(e && e.message || e))) return "cancelled";
   if (code === "APPLE_STILL_PREPARING") return "network";
-  if (e && e.status === 429) return "rate_limit";
+  if (e && e.status === 429) return code === "V2_BUSY" ? "server_busy" : "rate_limited";
   if (code === "SUPPORTER_REQUIRED" || code === "APPLE_CODEC_UNAVAILABLE") return "quality_unavailable";
   if (e && (e.retryable || e.status === 503)) return "provider_unavailable";
   return "runtime_error";
@@ -3337,8 +3345,6 @@ function download(trackValue, qualityValue, outputPath, onProgress, options) {
     var type = appleErrorType(e);
     var retryAfter = Number(e && e.retryAfterSeconds || 0);
     var message = String(e && e.message || e);
-    // The queue reads the wait from the message.
-    if (type === "rate_limit" && retryAfter > 0) message += " (retry after " + retryAfter + " seconds)";
     return {
       success: false,
       error_message: message,

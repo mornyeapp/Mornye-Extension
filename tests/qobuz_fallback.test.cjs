@@ -15,6 +15,22 @@ function runtime() {
 const track = (id, extra = {}) => ({ id, title: 'Signal', performer: { name: 'Artist' },
   isrc: 'USAAA0000001', duration: 180, ...extra });
 
+test('ambiguous or busy resolutions do not restart on another quality', () => {
+  for (const failure of [
+    { error: 'network timeout' },
+    { statusCode: 429, code: 'V2_BUSY', error: 'Server busy' },
+    { statusCode: 503, retryMode: 'same_operation', retryable: true },
+  ]) {
+    const c = runtime();
+    let tickets = 0, requests = 0;
+    c.signedTicket = () => String(++tickets);
+    c.session = { signedFetch() { requests++; return failure; } };
+    assert.throws(() => c.resolveDownloadInfo('42', 'HI_RES_LOSSLESS'));
+    assert.equal(tickets, 1);
+    assert.equal(requests, 1);
+  }
+});
+
 test('a recovered soundtrack is reused when the next song has different singers', () => {
   const c = runtime();
   const album = { id: 'jolly2', title: 'Jolly LLB 2', tracks: { items: [
