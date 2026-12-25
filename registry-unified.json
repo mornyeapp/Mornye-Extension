@@ -310,7 +310,7 @@
       "version": "1.1.9",
       "description": "For Mornye-Python only: Spotify/Tidal metadata, browser solver and signed-session utility modules (Python runtime).",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/utilities.sflx",
-      "sha256": "9a443a60106d5060b28c01dc07656849c8b8380b2597aeb767d0398aa9040131",
+      "sha256": "bbac4971a2d3abdf16025e8d6d38652f5db3585a928bc0c898158719c6f079ac",
       "category": "utility",
       "tags": [
         "python",
