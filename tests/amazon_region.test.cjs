@@ -145,8 +145,8 @@ function preparedDownload(failure, resolvedMetadata) {
     assert.equal(asin, sourceTrack);
     return resolvedMetadata;
   };
-  context.callZarzMedia = (asin, codec, operation) => {
-    requests.push({ asin, codec, operation });
+  context.callZarzMedia = (asin, codec) => {
+    requests.push({ asin, codec });
     if (requests.length === 1) throw failure;
     return { streamUrl: 'https://audio.example.test/song.flac' };
   };
@@ -191,7 +191,6 @@ for (const key of ['host_track', 'web_metadata']) {
     assert.equal(app.download(key).success, true);
     assert.deepEqual(app.requests.map(request => request.asin), [sourceTrack, resolvedTrack]);
     assert.deepEqual(app.requests.map(request => request.codec), ['flac', 'flac']);
-    assert.notEqual(app.requests[0].operation, app.requests[1].operation);
     assert.equal(app.lookups(), 1);
   });
 }
