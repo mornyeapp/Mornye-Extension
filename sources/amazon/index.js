@@ -24,7 +24,7 @@ var CONFIG = {
 
 // Logged so an exported log names the running package. Kept equal to
 // manifest.json by tests/amazon_session.test.cjs.
-var EXTENSION_VERSION = "2.3.27";
+var EXTENSION_VERSION = "2.3.28";
 
 var USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
@@ -1127,6 +1127,12 @@ function fixImageUrl(url, size) {
 
 function ensureHighResCoverUrl(url) {
   return fixImageUrl(url);
+}
+
+// Pictures of artists and playlists are only shown, never saved with a file,
+// and their masters weigh up to a megabyte.
+function screenImageUrl(url) {
+  return String(url || "").replace(/(\/images\/I\/[^/.]+)\.(jpg|png)$/i, "$1._SL1000_.$2");
 }
 
 function normalizeAmazonDate(value) {
@@ -3905,6 +3911,76 @@ function fetchHomeFeed() {
   return formatHomeFeedData(fallbackResult.data);
 }
 
+// Endpoint of the "See all" page behind a home section, by the kind in its link.
+var HOME_SECTION_METHODS = {
+  "tracks": "showCatalogTracks",
+  "albums": "showCatalogAlbums",
+  "music-items": "showCatalogMusicItems"
+};
+
+function homeSectionId(shoveler) {
+  var link = String(findFirst(shoveler.seeMoreItem, "deeplink", 0) || "");
+  var match = /^\/browse\/(tracks|albums|music-items)\/home\/recommendation\/([0-9a-f-]{36})$/.exec(link);
+  return match ? match[1] + ":" + match[2] : "";
+}
+
+function callHomeSection(kind, listId, next) {
+  var ctx = _currentContext;
+  var uri = "uri://home/recommendation/" + listId;
+  // Amazon answers with an error dialog unless the page URL is the list's own.
+  var pageUrl = ctx.musicBaseURL + "/browse/" + kind + "/home/recommendation/" + listId;
+  var path = "/" + HOME_SECTION_METHODS[kind];
+  if (kind === "music-items") path += "/" + encodeURIComponent(uri.replace(/\//g, "_SLASH_"));
+  var body = {
+    id: uri,
+    userHash: JSON.stringify({ level: "LIBRARY_MEMBER" }),
+    headers: buildHeaders(ctx, pageUrl)
+  };
+  if (next) body.next = JSON.stringify(next);
+  var res = fetch(CONFIG.skillBaseURL + path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "text/plain;charset=UTF-8",
+      "User-Agent": getRandomUA(),
+      "Origin": ctx.musicBaseURL,
+      "Referer": pageUrl
+    },
+    body: JSON.stringify(body)
+  });
+  if (!res || !res.ok) throw new Error("Amazon Music section request failed: HTTP " + (res ? res.status : 0));
+  return JSON.parse(res.text());
+}
+
+function findHomeListing(data) {
+  var widgets = [];
+  findAllByInterface(data,
+    "Web.TemplatesInterface.v1_0.Touch.WidgetsInterface.DescriptiveListingWidgetElement", widgets, 0);
+  findAllByInterface(data,
+    "Web.TemplatesInterface.v1_0.Touch.WidgetsInterface.VisualListingWidgetElement", widgets, 0);
+  return widgets[0] || null;
+}
+
+function fetchHomeSection(kind, listId) {
+  initSession();
+  var listing = findHomeListing(callHomeSection(kind, listId));
+  if (!listing) throw new Error("Amazon Music section is unavailable");
+  // The service sends 20 entries at a time, so one more request gives 40.
+  try {
+    var next = /[?&]next=([^&"]+)/.exec(JSON.stringify(listing.onEndOfWidget || ""));
+    if (next) {
+      var more = callHomeSection(kind, listId, JSON.parse(decodeURIComponent(next[1])));
+      var added = more.methods && more.methods[0] && more.methods[0].items;
+      if (Array.isArray(added)) listing.items = listing.items.concat(added);
+    }
+  } catch (e) {
+    L("warn", "[Amazon] Second page of a home section failed:", String(e));
+  }
+  var feed = formatHomeFeedData({ methods: [listing] });
+  if (!feed.sections.length) throw new Error("Amazon Music section is empty");
+  if (kind === "tracks") feed.sections[0].ranked = true;
+  return feed;
+}
+
 function formatHomeFeedData(data) {
   var sections = [];
   if (!data || !data.methods) {
@@ -4051,6 +4127,7 @@ function formatHomeFeedData(data) {
 
       // Cover image
       if (item.image) coverUrl = ensureHighResCoverUrl(item.image);
+      if (itemType === "artist" || itemType === "playlist") coverUrl = screenImageUrl(coverUrl);
 
       // Duration (for tracks)
       if (itemType === "track") {
@@ -4088,11 +4165,17 @@ function formatHomeFeedData(data) {
     }
 
     if (items.length > 0) {
-      sections.push({
+      var section = {
         uri: "",
         title: sectionTitle,
         items: items
-      });
+      };
+      var more = homeSectionId(shoveler);
+      if (items.every(function (entry) { return entry.type === "track"; })) section.layout = "quick-picks";
+      // The only song list of this page is the storefront's chart.
+      if (more.indexOf("tracks:") === 0) section.ranked = true;
+      if (more) section.more = more;
+      sections.push(section);
     }
   }
 
@@ -4104,10 +4187,20 @@ function formatHomeFeedData(data) {
   };
 }
 
-function getHomeFeed() {
+function getHomeFeed(options) {
+  var sectionId = options && options.section;
+  var list = null;
+  if (sectionId !== undefined && sectionId !== null) {
+    list = /^(tracks|albums|music-items):([0-9a-f-]{36})$/.exec(String(sectionId));
+    if (!list) return { success: false, error: "Unknown Amazon Music section", sections: [] };
+    var cacheKey = "homesection|" + _homeCountry + "|" + list[0];
+    var cached = cacheGet(cacheKey);
+    if (cached) return cached;
+  }
   var previousContext = _currentContext;
   _currentContext = createHomeFeedContext();
   try {
+    if (list) return cacheSet(cacheKey, fetchHomeSection(list[1], list[2]));
     return fetchHomeFeed();
   } catch (e) {
     L("error", "[Amazon] getHomeFeed failed: " + String(e));

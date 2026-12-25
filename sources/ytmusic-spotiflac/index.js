@@ -5801,18 +5801,119 @@ function getTimeBasedGreeting() {
   }
 }
 
-function parseHomeFeedSection(section) {
+function homeFeedBrowse(browseId, extra) {
+  var request = {
+    context: {
+      client: {
+        clientName: "WEB_REMIX",
+        clientVersion: CONFIG.clientVersion,
+        hl: "en",
+        gl: CONFIG.homeCountry,
+      },
+    },
+    browseId: browseId,
+  };
+  for (var key in extra || {}) request[key] = extra[key];
+  return fetch(
+    "https://music.youtube.com/youtubei/v1/browse?key=" + YT_API_KEY,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://music.youtube.com",
+        Referer: "https://music.youtube.com/",
+        "User-Agent": getRandomUserAgent(),
+      },
+      body: JSON.stringify(request),
+    },
+  );
+}
+
+function homeFeedContents(data) {
+  var sectionList = null;
+  if (data.contents && data.contents.singleColumnBrowseResultsRenderer) {
+    var tabs = data.contents.singleColumnBrowseResultsRenderer.tabs;
+    if (
+      tabs &&
+      tabs[0] &&
+      tabs[0].tabRenderer &&
+      tabs[0].tabRenderer.content
+    ) {
+      sectionList = tabs[0].tabRenderer.content.sectionListRenderer;
+    }
+  }
+  return (sectionList && sectionList.contents) || [];
+}
+
+function homeFeedMoodId(endpoint) {
+  return endpoint &&
+    endpoint.browseId === "FEmusic_moods_and_genres_category" &&
+    /^[A-Za-z0-9_%=-]{8,80}$/.test(endpoint.params || "")
+    ? "mood:" + endpoint.params
+    : "";
+}
+
+// A section title links to the page with the whole list. The playlist behind
+// "Trending" is not offered: it holds the same 20 songs.
+function homeFeedMoreId(title) {
+  var endpoint =
+    title.runs[0].navigationEndpoint &&
+    title.runs[0].navigationEndpoint.browseEndpoint;
+  if (endpoint && endpoint.browseId === "FEmusic_new_releases_albums")
+    return "albums";
+  return homeFeedMoodId(endpoint);
+}
+
+function parseHomeFeedMoods(section) {
+  var shelf = section.musicCarouselShelfRenderer;
+  var header =
+    shelf && shelf.header && shelf.header.musicCarouselShelfBasicHeaderRenderer;
+  var title = runsText(header && header.title && header.title.runs);
+  var items = [];
+  ((shelf && shelf.contents) || []).forEach(function (container) {
+    var button = container.musicNavigationButtonRenderer;
+    if (!button) return;
+    var id = homeFeedMoodId(
+      button.clickCommand && button.clickCommand.browseEndpoint,
+    );
+    var name = runsText(button.buttonText && button.buttonText.runs);
+    if (!id || !name) return;
+    var item = {
+      id: id,
+      type: "category",
+      name: name,
+      provider_id: "ytmusic-spotiflac",
+    };
+    // An ARGB number: drop the alpha byte.
+    var stripe = button.solid && button.solid.leftStripeColor;
+    if (typeof stripe === "number") {
+      item.color =
+        "#" + ((stripe & 0xffffff) + 0x1000000).toString(16).slice(1);
+    }
+    items.push(item);
+  });
+  if (!title || !items.length) return null;
+  return { uri: "", title: title, layout: "moods", items: items };
+}
+
+// `page` is given for every page but the home itself: its item limit, and a
+// title for a list without one. Music videos are left out there.
+function parseHomeFeedSection(section, page) {
   try {
     var sectionRenderer =
-      section.musicCarouselShelfRenderer || section.musicShelfRenderer;
+      section.musicCarouselShelfRenderer ||
+      section.musicShelfRenderer ||
+      (page && section.gridRenderer);
     if (!sectionRenderer) return null;
 
     var title = "";
+    var more = "";
     var header = sectionRenderer.header;
     if (header) {
       var headerRenderer =
         header.musicCarouselShelfBasicHeaderRenderer ||
-        header.musicShelfBasicHeaderRenderer;
+        header.musicShelfBasicHeaderRenderer ||
+        header.gridHeaderRenderer;
       if (
         headerRenderer &&
         headerRenderer.title &&
@@ -5820,26 +5921,40 @@ function parseHomeFeedSection(section) {
         headerRenderer.title.runs[0]
       ) {
         title = headerRenderer.title.runs[0].text;
+        more = homeFeedMoreId(headerRenderer.title);
       }
     }
 
+    if (!title && page) title = page.title;
     if (!title) return null;
 
-    var contents = sectionRenderer.contents || [];
+    var contents = sectionRenderer.contents || sectionRenderer.items || [];
+    var limit = page ? page.limit : 20;
     var items = [];
 
-    for (var i = 0; i < contents.length && items.length < 20; i++) {
+    for (var i = 0; i < contents.length && items.length < limit; i++) {
+      var card = page && contents[i].musicTwoRowItemRenderer;
+      if (card && /16_9$/.test(card.aspectRatio || "")) continue;
       var item = parseHomeFeedItem(contents[i]);
       if (item) items.push(item);
     }
 
     if (items.length === 0) return null;
 
-    return {
+    var result = {
       uri: "",
       title: title,
       items: items,
     };
+    var songs = items.every(function (entry) {
+      return entry.type === "track";
+    });
+    if (songs) result.layout = "quick-picks";
+    // Charts number their rows.
+    var row = contents[0].musicResponsiveListItemRenderer;
+    if (row && row.customIndexColumn) result.ranked = true;
+    if (more) result.more = more;
+    return result;
   } catch (e) {
     L("warn", "parseHomeFeedSection error", String(e));
     return null;
@@ -5870,10 +5985,15 @@ function parseHomeFeedItem(itemContainer) {
 
     var artists = "";
     var durationMs = 0;
-    if (item.subtitle && item.subtitle.runs) {
+    var subtitle = item.subtitle;
+    if (!subtitle && item.flexColumns && item.flexColumns[1]) {
+      var second = item.flexColumns[1].musicResponsiveListItemFlexColumnRenderer;
+      subtitle = second && second.text;
+    }
+    if (subtitle && subtitle.runs) {
       var artistParts = [];
-      for (var i = 0; i < item.subtitle.runs.length; i++) {
-        var run = item.subtitle.runs[i];
+      for (var i = 0; i < subtitle.runs.length; i++) {
+        var run = subtitle.runs[i];
         if (run && run.text) {
           var txt = run.text.trim();
           if (txt === "•" || txt === " • " || txt === "," || txt === " & ")
@@ -6001,10 +6121,90 @@ function parseHomeFeedItem(itemContainer) {
   }
 }
 
-function getHomeFeed() {
+// Optional pages of the home feed: one try each, and a failure adds nothing.
+function homeFeedExtra(browseId, extra) {
+  try {
+    var res = homeFeedBrowse(browseId, extra);
+    if (!res || !res.ok) return [];
+    return homeFeedContents(res.json() || {});
+  } catch (e) {
+    L("warn", "homeFeedExtra error", browseId, String(e));
+    return [];
+  }
+}
+
+function addHomeFeedExtras(sections, wantsMoods) {
+  var startedAt = now();
+  homeFeedExtra("FEmusic_explore").forEach(function (content) {
+    var section =
+      parseHomeFeedSection(content, { limit: 20 }) ||
+      (wantsMoods && parseHomeFeedMoods(content));
+    if (section) sections.push(section);
+  });
+  if (now() - startedAt > 5000) return;
+  homeFeedExtra("FEmusic_charts", {
+    formData: { selectedValues: [CONFIG.homeCountry] },
+  }).forEach(function (content) {
+    var section = parseHomeFeedSection(content, { limit: 50 });
+    var artists =
+      section &&
+      section.items.every(function (entry) {
+        return entry.type === "artist";
+      });
+    if (artists) sections.push(section);
+  });
+}
+
+function getHomeFeedPage(sectionId) {
+  var mood = /^mood:([A-Za-z0-9_%=-]{8,80})$/.exec(sectionId);
+  if (!mood && sectionId !== "albums") {
+    return {
+      success: false,
+      error: "Unknown YouTube Music section",
+      sections: [],
+    };
+  }
+
+  var cacheKey =
+    "ytmusic:homesection:" + CONFIG.homeCountry + ":" + sectionId;
+  var cached = cacheGet(cacheKey);
+  if (cached) return cached;
+
+  try {
+    var res = mood
+      ? homeFeedBrowse("FEmusic_moods_and_genres_category", { params: mood[1] })
+      : homeFeedBrowse("FEmusic_new_releases_albums");
+    if (!res || !res.ok) throw new Error("Failed to fetch section");
+    var data = res.json() || {};
+    var header = data.header && data.header.musicHeaderRenderer;
+    var title = runsText(header && header.title && header.title.runs);
+    var sections = homeFeedContents(data)
+      .map(function (content) {
+        return parseHomeFeedSection(content, { limit: 100, title: title });
+      })
+      .filter(Boolean);
+    if (!sections.length) throw new Error("Section is empty");
+    var result = { success: true, greeting: "", sections: sections };
+    cacheSet(cacheKey, result);
+    return result;
+  } catch (e) {
+    L("error", "getHomeFeedPage error", String(e));
+    return { success: false, error: String(e), sections: [] };
+  }
+}
+
+function getHomeFeed(options) {
   L("info", "getHomeFeed called");
 
-  var cacheKey = "ytmusic:homefeed:" + CONFIG.homeCountry;
+  var sectionId = options && options.section;
+  if (sectionId !== undefined && sectionId !== null) {
+    return getHomeFeedPage(String(sectionId));
+  }
+  var layouts = (options && options.layouts) || [];
+  var wantsMoods = layouts.indexOf("moods") >= 0;
+
+  var cacheKey =
+    "ytmusic:homefeed:" + CONFIG.homeCountry + (wantsMoods ? ":moods" : "");
   var cached = cacheGet(cacheKey);
   if (cached) {
     L("debug", "getHomeFeed returning cached data");
@@ -6012,29 +6212,7 @@ function getHomeFeed() {
   }
 
   try {
-    var url = "https://music.youtube.com/youtubei/v1/browse?key=" + YT_API_KEY;
-    var body = JSON.stringify({
-      context: {
-        client: {
-          clientName: "WEB_REMIX",
-          clientVersion: CONFIG.clientVersion,
-          hl: "en",
-          gl: CONFIG.homeCountry,
-        },
-      },
-      browseId: "FEmusic_home",
-    });
-
-    var res = fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Origin: "https://music.youtube.com",
-        Referer: "https://music.youtube.com/",
-        "User-Agent": getRandomUserAgent(),
-      },
-      body: body,
-    });
+    var res = homeFeedBrowse("FEmusic_home");
 
     if (!res || !res.ok) {
       L("error", "getHomeFeed fetch failed", res ? res.status : "no response");
@@ -6056,32 +6234,17 @@ function getHomeFeed() {
     }
 
     var sections = [];
-
-    var sectionList = null;
-    if (data.contents && data.contents.singleColumnBrowseResultsRenderer) {
-      var tabs = data.contents.singleColumnBrowseResultsRenderer.tabs;
-      if (
-        tabs &&
-        tabs[0] &&
-        tabs[0].tabRenderer &&
-        tabs[0].tabRenderer.content
-      ) {
-        sectionList = tabs[0].tabRenderer.content.sectionListRenderer;
+    var contents = homeFeedContents(data);
+    for (var i = 0; i < contents.length && sections.length < 10; i++) {
+      var section = parseHomeFeedSection(contents[i]);
+      if (section) {
+        sections.push(section);
       }
     }
-
-    if (sectionList && sectionList.contents) {
-      for (
-        var i = 0;
-        i < sectionList.contents.length && sections.length < 10;
-        i++
-      ) {
-        var sectionData = sectionList.contents[i];
-        var section = parseHomeFeedSection(sectionData);
-        if (section) {
-          sections.push(section);
-        }
-      }
+    try {
+      addHomeFeedExtras(sections, wantsMoods);
+    } catch (e) {
+      L("warn", "getHomeFeed extras error", String(e));
     }
 
     L("info", "getHomeFeed parsed", sections.length, "sections");

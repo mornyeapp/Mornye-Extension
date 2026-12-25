@@ -64,16 +64,18 @@ test('Amazon restores the normal context when a regional Home request fails', ()
 
 test('YouTube Home sends the selected country and isolates its cache', () => {
   const countries = [];
+  let country = 'JP';
   const { extension } = runtime('ytmusic-spotiflac', (_, options) => {
     const body = JSON.parse(options.body);
-    countries.push(body.context.client.gl);
-    assert.equal(body.browseId, 'FEmusic_home');
+    assert.equal(body.context.client.gl, country);
+    if (body.browseId === 'FEmusic_home') countries.push(country);
     return { ok: true, json: () => ({ contents: {} }) };
   });
   extension.initialize({ homeCountry: 'JP' });
   extension.getHomeFeed();
   extension.getHomeFeed();
-  extension.initialize({ homeCountry: 'GB' });
+  country = 'GB';
+  extension.initialize({ homeCountry: country });
   extension.getHomeFeed();
   extension.initialize({ homeCountry: 'JP' });
   extension.getHomeFeed();
@@ -88,7 +90,7 @@ test('YouTube Home preserves the previous default and rejects malformed country 
   });
   extension.initialize({ homeCountry: '../bad' });
   extension.getHomeFeed();
-  assert.deepEqual(countries, ['ID']);
+  assert.deepEqual([...new Set(countries)], ['ID']);
 });
 
 for (const provider of ['apple-music', 'amazon', 'ytmusic-spotiflac']) {

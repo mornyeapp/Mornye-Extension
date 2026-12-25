@@ -6,10 +6,10 @@
       "id": "spotify-web",
       "name": "spotify-web",
       "display_name": "Spotify Web",
-      "version": "1.10.9",
+      "version": "1.10.10",
       "description": "Spotify metadata provider for Mornye with complete native release, disc, catalog ID, credits, and artwork metadata plus guarded genre enrichment.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/spotify-web.sflx",
-      "sha256": "ba3ee09a3cb8cf5093c25195d4dc87f08f3f532fc8e9ea64aa5fa2e8ea51b1cb",
+      "sha256": "5122de276335f809999e075b08d797bc5cf860e32f03a1e43f7e974c52c398ef",
       "category": "integration",
       "tags": [
         "spotify",
@@ -18,7 +18,7 @@
         "homefeed"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-19T00:00:00Z",
+      "updated_at": "2026-12-27T00:00:00Z",
       "min_app_version": "4.3.0",
       "runtime": "javascript"
     },
@@ -26,10 +26,10 @@
       "id": "amazon",
       "name": "amazon",
       "display_name": "Amazon Music",
-      "version": "2.3.27",
+      "version": "2.3.28",
       "description": "Amazon Music metadata and downloads with per-track Dolby Atmos tags when provided by Amazon, complete release metadata, original artwork, lossless audio, and AC-4.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/amzn.sflx",
-      "sha256": "0bb438dbcdeb7841e553aa2cf616f51401aa2a3786366f80d91f7b98735354c8",
+      "sha256": "4e9cb902b84529b5b46e57ce0a4186220aea8acb4da8f8cd234d132e8f6b4e64",
       "category": "download",
       "tags": [
         "amazon",
@@ -47,10 +47,10 @@
       "id": "apple-music",
       "name": "apple-music",
       "display_name": "Apple Music",
-      "version": "1.5.11",
+      "version": "1.5.12",
       "description": "Apple Music search, metadata and lyrics, with lossless, Dolby and AAC downloads.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/apple-music.sflx",
-      "sha256": "0b67b4b81eebb2446575ba59e207683fa5fe05754ce12ed133af61de40adf8c0",
+      "sha256": "38e17d14c4b14ad284976d03491482313affb7b03901cb000da61f7de27cc536",
       "category": "download",
       "tags": [
         "apple",
@@ -60,7 +60,7 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-22T00:00:00Z",
+      "updated_at": "2026-12-27T00:00:00Z",
       "min_app_version": "5.6.0",
       "runtime": "javascript"
     },
@@ -88,10 +88,10 @@
       "id": "ytmusic-spotiflac",
       "name": "ytmusic-spotiflac",
       "display_name": "YouTube Music",
-      "version": "2.4.10",
+      "version": "2.4.11",
       "description": "YouTube Music metadata and download provider with native album, artist, explicit, release, and song-credit metadata plus validated catalog enrichment.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/ytmusic-spotiflac.sflx",
-      "sha256": "ca696d6be93ce7b3f245bc3458ae7914bd1a5b62f5faf50ff8529728e43d5094",
+      "sha256": "ad868415ef0a098f3a3841bf94f79f6cbbac5b59391fe0f85bcfdaa2265b280c",
       "icon_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/icons/ytmusic-spotiflac.jpg",
       "category": "download",
       "tags": [
@@ -103,7 +103,7 @@
         "download"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-19T00:00:00Z",
+      "updated_at": "2026-12-27T00:00:00Z",
       "min_app_version": "4.5.1",
       "runtime": "javascript"
     },

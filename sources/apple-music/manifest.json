@@ -1,7 +1,7 @@
 {
   "name": "apple-music",
   "displayName": "Apple Music",
-  "version": "1.5.11",
+  "version": "1.5.12",
   "description": "Apple Music search, metadata and lyrics, with lossless, Dolby and AAC downloads.",
   "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
