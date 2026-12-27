@@ -2423,10 +2423,19 @@ function fetchTrackRadio(trackID, limit) {
   var key = "radio:" + id + ":" + Number(limit || 0);
   var cached = metadataCacheGet(key);
   if (cached) return cached;
-  return metadataCacheSet(key, getJSON(buildMetadataURL("tracks/" + encodeURIComponent(id) + "/radio", {
-    limit: limit,
-    offset: 0
-  })));
+  var radio;
+  try {
+    radio = getJSON(buildMetadataURL("tracks/" + encodeURIComponent(id) + "/radio", {
+      limit: limit,
+      offset: 0
+    }));
+  } catch (e) {
+    // TIDAL answers 404 ("Track radio cannot be generated") for a song it
+    // has no similar songs for: an empty answer, not a failure.
+    if (String(e && e.message).indexOf("HTTP 404 ") !== 0) throw e;
+    radio = { items: [] };
+  }
+  return metadataCacheSet(key, radio);
 }
 
 function getTrack(trackID) {

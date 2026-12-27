@@ -126,6 +126,24 @@ test('unmatched foreign seed and empty radio return an empty list', () => {
   assert.deepEqual(Array.from(app.context.getRelatedTracks([], {})), []);
 });
 
+test('a song without similar songs is an empty answer, asked once', () => {
+  // The service answers 404 for a song it cannot build a list for.
+  const none = load([]);
+  const seeds = [
+    { id: 'tidal:100', name: 'Example song', artists: 'Example artist', provider_id: 'tidal-web' },
+  ];
+  assert.deepEqual(Array.from(none.context.getRelatedTracks(seeds, {})), []);
+  assert.deepEqual(Array.from(none.context.getRelatedTracks(seeds, {})), []);
+  assert.equal(none.requests.length, 1);
+
+  const mixed = load([['/tracks/300/radio', radioB]]);
+  const result = mixed.context.getRelatedTracks([
+    seeds[0],
+    { id: 'tidal:300', name: 'Second seed', artists: 'Second artist', provider_id: 'tidal-web' },
+  ], {});
+  assert.equal(result[0].id, 'tidal:301');
+});
+
 test('throws only when every request failed', () => {
   const failing = load([['/tracks/100/radio', new Error('network down')]]);
   assert.throws(() => failing.context.getRelatedTracks([
