@@ -24,7 +24,7 @@ var CONFIG = {
 
 // Logged so an exported log names the running package. Kept equal to
 // manifest.json by tests/amazon_session.test.cjs.
-var EXTENSION_VERSION = "2.3.28";
+var EXTENSION_VERSION = "2.3.30";
 
 var USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
@@ -2971,6 +2971,7 @@ function parseSearchResults(data, filter) {
             duration_ms: trackDuration * 1000,
             cover_url: trackImage,
             album_id: trackAlbumId,
+            album_name: textValue(item.secondaryText2) || "",
             album_url: amazonAlbumURL(trackAlbumId),
             comment: amazonAlbumURL(trackAlbumId),
             external_urls: amazonTrackURL(tId),
@@ -3107,6 +3108,7 @@ function parseSearchResults(data, filter) {
               duration_ms: tDur * 1000,
               cover_url: tImg,
               album_id: tInfo ? tInfo.albumId || "" : "",
+              album_name: textValue(tItem.secondaryText2) || "",
               album_url: amazonAlbumURL(tInfo ? tInfo.albumId || "" : ""),
               comment: amazonAlbumURL(tInfo ? tInfo.albumId || "" : ""),
               external_urls: amazonTrackURL(tTrackId),
@@ -4210,6 +4212,181 @@ function getHomeFeed(options) {
   }
 }
 
+// ==================== Lyrics Provider ====================
+
+// Amazon writes a break in the singing as a line of dots.
+var LYRICS_BREAK = /^[\s.\u2026\u266a\u266b]+$/;
+
+// Says that a song has no lyrics. A null means the lookup itself failed.
+function noAmazonLyrics() {
+  return { lines: [], syncType: "UNSYNCED", instrumental: false, plainLyrics: "", provider: "Amazon Music" };
+}
+
+function normalizeAmazonLyricsResult(data) {
+  if (!data || typeof data !== "object") return null;
+  var rawLines = Array.isArray(data.lines) ? data.lines : [];
+  var lines = [];
+  for (var i = 0; i < rawLines.length; i++) {
+    var item = rawLines[i];
+    if (!item || typeof item !== "object") continue;
+    var words = item.words !== undefined ? item.words : item.text;
+    if (typeof words !== "string") continue;
+    if (!words.replace(/\s+/g, "")) continue;
+    var start = Number(item.startTimeMs);
+    var end = Number(item.endTimeMs);
+    if (!isFinite(start) || start < 0) start = 0;
+    if (!isFinite(end) || end < 0) end = 0;
+    lines.push({
+      startTimeMs: Math.round(start),
+      // The app shows its own countdown for a timed line without words.
+      words: LYRICS_BREAK.test(words) ? " " : words,
+      endTimeMs: Math.round(end)
+    });
+  }
+  if (!lines.some(function(line) { return line.words !== " "; })) lines = [];
+
+  var plain = typeof data.plainLyrics === "string" ? data.plainLyrics : "";
+  plain = plain.split("\n").filter(function(line) { return !line.trim() || !LYRICS_BREAK.test(line); })
+    .join("\n");
+  if (!lines.length && !plain.replace(/\s+/g, "")) return null;
+
+  var syncType = String(data.syncType || "").toUpperCase() === "LINE_SYNCED" &&
+    lines.length ? "LINE_SYNCED" : "UNSYNCED";
+  if (lines.length === 1 && !lines[0].startTimeMs && !lines[0].endTimeMs) syncType = "UNSYNCED";
+  if (syncType === "LINE_SYNCED" && lines.length > 1) {
+    var hasRealTiming = false;
+    for (var ti = 1; ti < lines.length; ti++) {
+      if (lines[ti].startTimeMs !== lines[0].startTimeMs) {
+        hasRealTiming = true;
+        break;
+      }
+    }
+    if (!hasRealTiming) syncType = "UNSYNCED";
+  }
+  var sung = lines.filter(function(line) { return line.words !== " "; });
+  if (syncType === "UNSYNCED") lines = sung;
+  if (!plain && lines.length) {
+    plain = sung.map(function(line) { return line.words; }).join("\n");
+  }
+  return {
+    lines: lines,
+    syncType: syncType,
+    instrumental: data.instrumental === true,
+    plainLyrics: plain,
+    provider: "Amazon Music"
+  };
+}
+
+var _lyricsTerritory = "AUTO";
+var lyricsNonWord;
+try {
+  lyricsNonWord = new RegExp("[^\\p{L}\\p{M}\\p{N}]+", "gu");
+} catch (e) {
+  // Older runtimes may not implement Unicode property escapes.
+  lyricsNonWord = /[^a-z0-9\u0080-\uffff]+/g;
+}
+
+function lyricsMatchKey(value) {
+  var text = String(value || "").trim().toLowerCase();
+  if (typeof text.normalize === "function") text = text.normalize("NFC");
+  return text.replace(/&/g, " and ").replace(lyricsNonWord, " ").trim();
+}
+
+function amazonLyricsTerritory() {
+  var options = [_lyricsTerritory, _currentContext && _currentContext.musicTerritory,
+    _session.musicTerritory, _homeCountry, CONFIG.musicTerritory];
+  for (var i = 0; i < options.length; i++) {
+    var code = String(options[i] || "").trim().toUpperCase();
+    if (code === "UK") code = "GB";
+    if (/^(US|CA|MX|BR|GB|DE|FR|IT|ES|JP|AU|IN)$/.test(code)) return code;
+  }
+  return "US";
+}
+
+// Keep the lyrics lookup independent of download resolution and its session.
+function resolveAmazonLyricsASIN(title, artist, album, durationMs) {
+  function titleKey(value) {
+    return lyricsMatchKey(stripAvailabilityTitleAnnotations(trackVersions.title(value)));
+  }
+  function primary(value) {
+    return String(value || "").split(/\s*[,;]\s*|\s+(?:feat\.?|ft\.?|featuring|with)\s+/i)[0].trim();
+  }
+  // Catalogs order and join the names of a duet differently. Only the whole
+  // credit counts, so part of a group's name never matches.
+  function credit(value) {
+    return String(value || "").split(/\s*[,;&]\s*|\s+(?:and|feat\.?|ft\.?|featuring|with)\s+/i)
+      .map(lyricsMatchKey).filter(Boolean).sort().join("|");
+  }
+  var wanted = titleKey(title);
+  if (!wanted) return null;
+  var wantedArtist = lyricsMatchKey(artist);
+  var primaryArtist = lyricsMatchKey(primary(artist));
+  var wantedCredit = credit(artist);
+  var wantedAlbum = lyricsMatchKey(album);
+  var queries = [title];
+  if (primaryArtist) queries.push(title + " " + primary(artist));
+  for (var q = 0; q < queries.length; q++) {
+    // Do not repeat a refused search through the download retry loop.
+    var rows = trackVersions.order(customSearchSync(queries[q], { filter: "songs" }, true) || [], title);
+    var fallback = null;
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if (!row || row.item_type !== "track" || titleKey(row.name) !== wanted) continue;
+      if (wantedArtist && lyricsMatchKey(row.artists) !== wantedArtist &&
+          (!wantedCredit || credit(row.artists) !== wantedCredit) &&
+          (!primaryArtist || lyricsMatchKey(primary(row.artists)) !== primaryArtist)) continue;
+      if (amazonDurationMismatch(durationMs, Number(row.duration_ms || 0))) continue;
+      var asin = normalizeASIN(row.id);
+      if (!asin) continue;
+      var record = lyricsMatchKey(row.album_name || row.album);
+      if (!wantedAlbum || record === wantedAlbum) return asin;
+      if (!record && !fallback) fallback = asin;
+    }
+    if (fallback) return fallback;
+  }
+  return null;
+}
+
+function fetchAmazonLyricsResponse(asin, territory) {
+  if (typeof http === "undefined" || !http || typeof http.get !== "function") return null;
+  var url = "https://api.zarz.moe/amazon-music/lyrics?asin=" + encodeURIComponent(asin) +
+    "&territory=" + encodeURIComponent(territory);
+  var response = http.get(url, { "Accept": "application/json" });
+  if (response && Number(response.statusCode) === 404 &&
+      String(response.body || "").indexOf('"LYRICS_NOT_FOUND"') >= 0) {
+    return noAmazonLyrics();
+  }
+  if (!response || response.error || Number(response.statusCode) !== 200 || !response.body) return null;
+  var data = JSON.parse(String(response.body));
+  if (!data || data.error || (data.asin !== undefined && data.asin !== asin) ||
+      (data.territory !== undefined && data.territory !== territory)) return null;
+  return normalizeAmazonLyricsResult(data);
+}
+
+function fetchLyrics(trackName, artistName, albumName, durationSec) {
+  var track = String(trackName || "").trim();
+  var artist = String(artistName || "").trim();
+  var album = String(albumName || "").trim();
+  var durationMs = Math.max(0, Math.round(Number(durationSec || 0) * 1000));
+  if (!isFinite(durationMs)) durationMs = 0;
+  var territory = amazonLyricsTerritory();
+  var key = "lyrics|" + JSON.stringify([track.toLowerCase(), artist.toLowerCase(), album.toLowerCase(),
+    durationMs, territory, trackVersions.preference(track)]);
+  var cached = cacheGet(key);
+  if (cached) return cached;
+  try {
+    var asin = resolveAmazonLyricsASIN(track, artist, album, durationMs);
+    // Search may have initialized the catalog session. Avoid caching a reply
+    // under an earlier region when the first session resolves a different one.
+    var resolved = amazonLyricsTerritory();
+    var result = asin ? fetchAmazonLyricsResponse(asin, resolved) : noAmazonLyrics();
+    return result && resolved === territory ? cacheSet(key, result) : result;
+  } catch (e) {
+    L("warn", "[Amazon] Lyrics unavailable");
+    return null;
+  }
+}
+
 // ==================== Extension Registration ====================
 
 function completeGrant() {
@@ -4300,6 +4477,7 @@ registerExtension({
   initialize: function(config) {
     trackVersions.configure(config);
     var settings = config && config.settings ? config.settings : (config || {});
+    _lyricsTerritory = String(settings.lyricsTerritory || "AUTO").trim().toUpperCase();
     _homeCountry = String(settings.homeCountry || "US").trim().toUpperCase();
     CONFIG.customEndpoint = normalizeCustomEndpoint(settings.customEndpoint);
     CONFIG.customEndpointApiKey = String(settings.customEndpointApiKey || "").trim();
@@ -4312,6 +4490,7 @@ registerExtension({
   // this action after the user completes the Turnstile challenge; without it
   // the grant is never exchanged and downloads loop on "Verification required".
   completeGrant: completeGrant,
+  fetchLyrics: fetchLyrics,
 
   // ---- Metadata Provider Functions ----
 

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-27T00:00:00Z",
+  "updated_at": "2026-12-30T00:00:00Z",
   "extensions": [
     {
       "id": "spotify-web",
@@ -25,20 +25,21 @@
       "id": "amazon",
       "name": "amazon",
       "display_name": "Amazon Music",
-      "version": "2.3.28",
-      "description": "Amazon Music metadata and downloads with per-track Dolby Atmos tags when provided by Amazon, complete release metadata, original artwork, lossless audio, and AC-4.",
+      "version": "2.3.30",
+      "description": "Amazon Music metadata, lyrics, and downloads with per-track Dolby Atmos tags when provided by Amazon, complete release metadata, original artwork, lossless audio, and AC-4.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/amzn.sflx",
-      "sha256": "4e9cb902b84529b5b46e57ce0a4186220aea8acb4da8f8cd234d132e8f6b4e64",
+      "sha256": "df63fa57e13831c9701e7788a9540cd4f975c73e86f6250c83adbf80c9ce2687",
       "category": "download",
       "tags": [
         "amazon",
         "download",
         "lossless",
         "metadata",
-        "search"
+        "search",
+        "lyrics"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-27T00:00:00Z",
+      "updated_at": "2026-12-30T00:00:00Z",
       "min_app_version": "5.6.0"
     },
     {
