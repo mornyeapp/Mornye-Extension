@@ -1,15 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-11-07T00:00:00Z",
+  "updated_at": "2026-12-31T00:00:00Z",
   "extensions": [
     {
       "id": "utilities",
       "name": "utilities",
       "display_name": "Mornye Utilities (Python)",
-      "version": "1.1.8",
-      "description": "For Mornye-Python only: Spotify/Tidal metadata, browser solver and signed-session utility modules (Python runtime).",
+      "version": "1.1.9",
+      "description": "For Mornye-Python only. Provides metadata, browser and signed-session utilities.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/utilities.sflx",
-      "sha256": "6b6cb717386d4e326f9108bc565418e614fa343477c3d77f58c831b4b9eb8ff9",
+      "sha256": "2b954dec9dab388c62b019e14c771d22868cb58095cc59efd69d4bfc2bc1d81a",
+      "runtime": "python",
       "category": "utility",
       "tags": [
         "python",
@@ -20,7 +21,7 @@
         "signed-session"
       ],
       "downloads": 0,
-      "updated_at": "2026-11-18T00:00:00Z"
+      "updated_at": "2026-12-31T00:00:00Z"
     }
   ]
 }

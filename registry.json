@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-30T00:00:00Z",
+  "updated_at": "2026-12-31T00:00:00Z",
   "extensions": [
     {
       "id": "spotify-web",
@@ -289,6 +289,27 @@
       "downloads": 0,
       "updated_at": "2026-11-06T00:00:00Z",
       "min_app_version": "5.3.0"
+    },
+    {
+      "id": "utilities",
+      "name": "utilities",
+      "display_name": "Mornye Utilities (Python)",
+      "version": "1.1.9",
+      "description": "For Mornye-Python only. Provides metadata, browser and signed-session utilities.",
+      "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/utilities.sflx",
+      "sha256": "2b954dec9dab388c62b019e14c771d22868cb58095cc59efd69d4bfc2bc1d81a",
+      "runtime": "python",
+      "category": "utility",
+      "tags": [
+        "python",
+        "metadata",
+        "spotify",
+        "tidal",
+        "solver",
+        "signed-session"
+      ],
+      "downloads": 0,
+      "updated_at": "2026-12-31T00:00:00Z"
     }
   ]
 }

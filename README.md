@@ -49,23 +49,23 @@ participating standalone `index.js`, and `--check` detects stale copies.
 Commit source, tests, packages, and registry changes together. Other providers
 remain package-only until their source is added to this layout.
 
-`utilities.sflx` is for the Python version of Mornye (Mornye-Python) only. It
-uses the Python runtime and provides the Spotify/Tidal metadata, browser solver,
-and signed-session modules that Mornye-Python loads at startup. It stays in
-`registry-python.json`; `registry.json` stays JavaScript-only so existing app
-versions never offer an incompatible Python package. The Python package is
-not built by `scripts/build_packages.py`.
+Edit only `registry.json`. JavaScript is the default runtime. The
+`utilities.sflx` package for Mornye-Python declares `"runtime": "python"`.
+Mornye 5.4.0 and newer [filter incompatible packages](https://github.com/mornyeapp/Mornye/pull/846).
+Earlier versions may show the Python entry and cannot install it.
 
-`registry-unified.json` is an opt-in shared catalog generated from those two
-registries. It marks Python packages with `"runtime": "python"`. Mornye-Python
-can point `MORNYE_REGISTRIES` at its raw URL to use one catalog. Only Mornye app
-versions containing [mornyeapp/Mornye#846](https://github.com/mornyeapp/Mornye/pull/846)
-can safely use it, because they filter unsupported runtimes. Do not switch the
-app's default registry until that support has reached its users.
+Existing registry URLs keep working. The package build generates
+`registry-unified.json` with explicit runtime labels and `registry-python.json`
+with only Python packages. Keep the latter URL if you only want Python
+utilities installed automatically. After updating a package-only entry,
+run `python3 scripts/build_unified_registry.py` to refresh both files.
+Use `--check` to validate them without writing.
 
-Package builds also refresh the shared catalog. After manually updating a
-package-only extension and its registry, run `python3 scripts/build_unified_registry.py`.
-CI checks that the generated versions and checksums still match both inputs.
+The Python utilities leave software WebGL off by default. The host-only
+`MORNYE_ALLOW_UNSAFE_SWIFTSHADER` opt-in reduces browser security and
+requires a working Chromium sandbox. Leave it unset for normal use.
+Clearing a session keeps the install ID and any server-requested wait.
+Pauses saved by earlier versions also remain in effect until they expire.
 
 `tidal-web`, `qobuz-web` and `amazon` have an optional **Custom download endpoint**
 setting. It is tried before the default download API, and the default API is

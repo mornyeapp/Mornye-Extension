@@ -4,7 +4,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("catalog", ROOT / "scripts/build_unified_registry.py")
 catalog = importlib.util.module_from_spec(spec)
@@ -12,38 +11,61 @@ spec.loader.exec_module(catalog)
 
 
 class UnifiedRegistryTest(unittest.TestCase):
-    def test_generated_catalog_matches_both_inputs(self):
+    def test_both_legacy_catalogs_follow_the_primary_registry(self):
         catalog.synchronize(check=True)
-        registry = json.loads((ROOT / "registry-unified.json").read_text())
-        for filename, runtime in [("registry.json", "javascript"), ("registry-python.json", "python")]:
-            for entry in json.loads((ROOT / filename).read_text())["extensions"]:
-                expected = dict(entry, runtime=runtime)
-                self.assertIn(expected, registry["extensions"])
+        registry = json.loads((ROOT / "registry.json").read_text())
+        unified = json.loads((ROOT / "registry-unified.json").read_text())
+        python = json.loads((ROOT / "registry-python.json").read_text())
+        expected = [
+            dict(entry, runtime=entry.get("runtime", "javascript"))
+            for entry in registry["extensions"]
+        ]
+        self.assertEqual(unified["extensions"], expected)
+        self.assertEqual(
+            python["extensions"], [entry for entry in expected if entry["runtime"] == "python"]
+        )
+        self.assertIn("utilities", [entry["id"] for entry in python["extensions"]])
 
-    def test_package_updates_invalidate_and_refresh_only_the_shared_catalog(self):
+    def test_updates_refresh_both_feeds_without_rewriting_the_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for filename in ["registry.json", "registry-python.json"]:
-                (root / filename).write_bytes((ROOT / filename).read_bytes())
+            source = root / "registry.json"
+            source.write_bytes((ROOT / "registry.json").read_bytes())
             catalog.synchronize(root=root)
-            python = json.loads((root / "registry-python.json").read_text())
-            python["extensions"][0].update(version="99.0.0", sha256="f" * 64)
-            (root / "registry-python.json").write_text(json.dumps(python))
-            originals = [(root / filename).read_bytes() for filename in ["registry.json", "registry-python.json"]]
+            registry = json.loads(source.read_text())
+            entry = next(item for item in registry["extensions"] if item["id"] == "utilities")
+            entry.update(version="99.0.0", sha256="f" * 64)
+            original = json.dumps(registry)
+            source.write_text(original)
             with self.assertRaisesRegex(ValueError, "stale"):
                 catalog.synchronize(check=True, root=root)
             catalog.synchronize(root=root)
             catalog.synchronize(check=True, root=root)
-            for filename, data in zip(["registry.json", "registry-python.json"], originals):
-                self.assertEqual((root / filename).read_bytes(), data)
+            self.assertEqual(source.read_text(), original)
+            for name in ("registry-unified.json", "registry-python.json"):
+                feed = root / name
+                self.assertIn(entry, json.loads(feed.read_text())["extensions"])
+                feed.unlink()
+                with self.assertRaisesRegex(ValueError, name):
+                    catalog.synchronize(check=True, root=root)
+                self.assertFalse(feed.exists())
+                catalog.synchronize(root=root)
 
-    def test_duplicate_ids_are_rejected(self):
+    def test_invalid_entries_leave_existing_feeds_untouched(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for filename in ["registry.json", "registry-python.json"]:
-                (root / filename).write_text(json.dumps({
-                    "version": 1, "updated_at": "2026-11-07T00:00:00Z",
-                    "extensions": [{"id": "duplicate"}],
-                }))
-            with self.assertRaisesRegex(ValueError, "Duplicate"):
-                catalog.combined_registry(root)
+            for name in ("registry-unified.json", "registry-python.json"):
+                (root / name).write_text("original")
+            for error, entry in [
+                ("Duplicate", {"id": "a", "runtime": "python"}),
+                ("Unexpected runtime", {"id": "b", "runtime": "unknown"}),
+            ]:
+                with self.subTest(error=error):
+                    (root / "registry.json").write_text(json.dumps({
+                        "version": 1, "updated_at": "2026-11-07T00:00:00Z",
+                        "extensions": [{"id": "a"}, entry],
+                    }))
+                    with self.assertRaisesRegex(ValueError, error):
+                        catalog.synchronize(root=root)
+                    for name in ("registry-unified.json", "registry-python.json"):
+                        self.assertEqual((root / name).read_text(), "original")
