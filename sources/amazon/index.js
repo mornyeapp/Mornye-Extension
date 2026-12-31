@@ -24,7 +24,7 @@ var CONFIG = {
 
 // Logged so an exported log names the running package. Kept equal to
 // manifest.json by tests/amazon_session.test.cjs.
-var EXTENSION_VERSION = "2.3.26";
+var EXTENSION_VERSION = "2.3.28";
 
 var USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
@@ -533,7 +533,7 @@ function initSession(context) {
         }
 
         _session.initialized = true;
-        L("info", "[Amazon] Session initialized, deviceId:", _session.deviceId);
+        L("info", "[Amazon] Session initialized");
         return;
       }
     }
@@ -1127,6 +1127,12 @@ function fixImageUrl(url, size) {
 
 function ensureHighResCoverUrl(url) {
   return fixImageUrl(url);
+}
+
+// Pictures of artists and playlists are only shown, never saved with a file,
+// and their masters weigh up to a megabyte.
+function screenImageUrl(url) {
+  return String(url || "").replace(/(\/images\/I\/[^/.]+)\.(jpg|png)$/i, "$1._SL1000_.$2");
 }
 
 function normalizeAmazonDate(value) {
@@ -2676,7 +2682,7 @@ function handlePlaylistUrl(playlistId) {
 
 // ==================== getAlbum ====================
 
-function getAlbum(albumId) {
+function getAlbum(albumId, resolving) {
   L("info", "[Amazon] getAlbum:", albumId);
 
   var cacheKey = "album_" + albumId;
@@ -2685,7 +2691,8 @@ function getAlbum(albumId) {
 
   var context = getResourceContext("album", albumId, null);
   var deeplink = "/albums/" + albumId;
-  var result = fetchWithRetry(function() {
+  // Availability is time bounded and still has the song search to try.
+  var result = resolving === true ? callShowHome(deeplink, context, true) : fetchWithRetry(function() {
     return callShowHome(deeplink, context);
   });
 
@@ -3117,7 +3124,7 @@ function parseSearchResults(data, filter) {
   return results;
 }
 
-function customSearchSync(query, options) {
+function customSearchSync(query, options, resolving) {
   L("info", "[Amazon] customSearch:", query);
 
   var filter = null;
@@ -3130,10 +3137,17 @@ function customSearchSync(query, options) {
   var cached = cacheGet(cacheKey);
   if (cached) return cached;
 
-  var data = fetchWithRetry(function() {
+  // callShowSearch already renews the session once. During availability
+  // preserve its refusal and stop before repeating it for other keywords.
+  var data = resolving ? callShowSearch(query, context) : fetchWithRetry(function() {
     return callShowSearch(query, context);
   });
 
+  if (resolving && (!data || !Array.isArray(data.methods))) {
+    var error = new Error("amazon_search_unavailable");
+    error.code = "search_unavailable";
+    throw error;
+  }
   if (!data) {
     L("error", "[Amazon] Search failed for:", query);
     return [];
@@ -3180,19 +3194,98 @@ function amazonDurationMismatch(expected, actual) {
   return expected > 0 && actual > 0 && Math.abs(expected - actual) > 10000;
 }
 
-function amazonRecordingMatches(track, title, artist, durationMs, isrc) {
-  if (amazonDurationMismatch(durationMs, track.duration_ms)) return false;
-  if (isrc && track.isrc && String(isrc).toUpperCase() !== String(track.isrc).toUpperCase()) return false;
-  if (track.artists && !availabilityArtistMatches(track.artists, artist)) return false;
-  // Some catalogs omit the default mix suffix, but other versions matter.
-  function titleKey(value) {
-    return normalizeAvailabilityMatchText(stripAvailabilityTitleAnnotations(trackVersions.title(value)))
-      .replace(/ original mix$/, "");
-  }
-  return !title || !track.name || titleKey(title) === titleKey(track.name);
+function availabilityTitleKey(value) {
+  return normalizeAvailabilityMatchText(stripAvailabilityTitleAnnotations(trackVersions.title(value)))
+    .replace(/ original mix$/, "");
 }
 
-function resolveAmazonTrackBySearch(trackName, artistName, durationMs, rejectedASIN, isrc) {
+var RECORDING_ISRC = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/;
+
+// Do not split a group's name for an ordinary text match. Only a verified
+// recording can use a full, multi-word credit shared by the two lists.
+function sharesArtistCredit(candidate, expected) {
+  function names(value) {
+    return String(value || "").split(/\s*[,;]\s*|\s+(?:&|feat\.?|ft\.?|featuring|with)\s+/i)
+      .map(normalizeAvailabilityMatchText);
+  }
+  var credits = names(expected);
+  return names(candidate).some(function(name) {
+    return name.indexOf(" ") > 0 && credits.indexOf(name) >= 0;
+  });
+}
+
+function amazonRecordingMatches(track, title, artist, durationMs, isrc) {
+  if (amazonDurationMismatch(durationMs, track.duration_ms)) return false;
+  var expected = String(isrc || "").trim().toUpperCase();
+  var actual = String(track.isrc || "").trim().toUpperCase();
+  if (expected && actual && expected !== actual) return false;
+  var titleKey = availabilityTitleKey(title);
+  if (title && track.name && titleKey !== availabilityTitleKey(track.name)) return false;
+  if (!track.artists || availabilityArtistMatches(track.artists, artist)) return true;
+  return !!titleKey && !!track.name && durationMs > 0 && track.duration_ms > 0 &&
+    RECORDING_ISRC.test(expected) && expected === actual &&
+    sharesArtistCredit(track.artists, artist);
+}
+
+function availabilitySearch(query, filter) {
+  requireActiveAmazonResolution();
+  var results = customSearchSync(query, { filter: filter }, true);
+  requireActiveAmazonResolution();
+  return results;
+}
+
+// Album pages often include each song's ISRC even when song search omits
+// it. Check at most one exact album and one incomplete track on that page.
+function resolveAmazonTrackByAlbum(albumName, title, artist, durationMs, excluded, isrc) {
+  var expected = String(isrc || "").trim().toUpperCase();
+  var name = String(albumName || "").trim();
+  var titleKey = availabilityTitleKey(title);
+  if (!name || !titleKey || !(durationMs > 0) || !RECORDING_ISRC.test(expected)) return null;
+  var albums = availabilitySearch(name, "albums");
+  var album = null;
+  for (var i = 0; i < albums.length; i++) {
+    var item = albums[i];
+    if (item.item_type !== "album" || !ASIN_REGEX.test(item.id) ||
+        String(item.name || "").trim().toLowerCase() !== name.toLowerCase()) continue;
+    album = getAlbum(item.id, true);
+    requireActiveAmazonResolution();
+    break;
+  }
+  if (!album || !Array.isArray(album.tracks)) return null;
+  var tracks = trackVersions.order(album.tracks, title);
+  var incomplete = null;
+  for (var j = 0; j < tracks.length; j++) {
+    var row = tracks[j];
+    if (!ASIN_REGEX.test(row.id) || excluded.has(row.id)) continue;
+    // Later search results often lack ISRC. Never let them undo an
+    // explicit mismatch already found on the album or linked track.
+    var code = String(row.isrc || "").trim().toUpperCase();
+    if ((code && code !== expected) || amazonDurationMismatch(durationMs, row.duration_ms)) {
+      excluded.add(row.id);
+      continue;
+    }
+    if (!row.artists || availabilityTitleKey(row.name) !== titleKey) continue;
+    if (code && row.duration_ms > 0) {
+      if (amazonRecordingMatches(row, title, artist, durationMs, expected)) return row;
+      excluded.add(row.id);
+    } else if (!incomplete && (availabilityArtistMatches(row.artists, artist) || sharesArtistCredit(row.artists, artist))) {
+      incomplete = row.id;
+    }
+  }
+  if (!incomplete) return null;
+  requireActiveAmazonResolution();
+  var verified = getCanonicalCatalogTrack(incomplete);
+  requireActiveAmazonResolution();
+  if (resolvedAmazonMetadataASIN(verified) !== incomplete) return null;
+  if (!amazonRecordingMatches(verified, title, artist, durationMs, expected)) {
+    excluded.add(incomplete);
+    return null;
+  }
+  return verified.name && verified.artists && verified.duration_ms > 0 &&
+    String(verified.isrc || "").trim().toUpperCase() === expected ? verified : null;
+}
+
+function resolveAmazonTrackBySearch(trackName, artistName, durationMs, excluded, isrc, resolving) {
   var strippedTitle = stripAvailabilityTitleAnnotations(trackName);
   var titleKey = normalizeAvailabilityMatchText(strippedTitle);
   if (!titleKey) return null;
@@ -3207,7 +3300,9 @@ function resolveAmazonTrackBySearch(trackName, artistName, durationMs, rejectedA
   if (queries.indexOf(artistQuery) < 0) queries.push(artistQuery);
   if (queries.indexOf(strippedTitle) < 0) queries.push(strippedTitle);
   for (var queryIndex = 0; queryIndex < queries.length; queryIndex++) {
-    var results = trackVersions.order(customSearchSync(queries[queryIndex], { filter: "songs" }), trackName);
+    var rows = resolving ? availabilitySearch(queries[queryIndex], "songs")
+      : customSearchSync(queries[queryIndex], { filter: "songs" });
+    var results = trackVersions.order(rows, trackName);
     for (var i = 0; i < results.length; i++) {
       var candidate = results[i] || {};
       if (candidate.item_type !== "track") continue;
@@ -3215,7 +3310,7 @@ function resolveAmazonTrackBySearch(trackName, artistName, durationMs, rejectedA
       if (!amazonRecordingMatches(candidate, trackName, artistName, durationMs, isrc)) continue;
 
       var asin = normalizeASIN(String(candidate.id || ""));
-      if (asin && asin !== rejectedASIN) {
+      if (asin && (!excluded || !excluded.has(asin))) {
         L("info", "[Amazon] Found exact Amazon track via search:", asin);
         return formatAmazonTrackMetadata(candidate, null, 0);
       }
@@ -3233,7 +3328,7 @@ function alternateAtmosRecording(track, asin, expectedMs) {
   if (!isrc || !track.name || !track.artists || !(duration > 0) ||
       amazonDurationMismatch(duration, track.duration_ms)) return null;
   requireActiveAmazonResolution();
-  var candidate = resolveAmazonTrackBySearch(track.name, track.artists, duration, asin, isrc);
+  var candidate = resolveAmazonTrackBySearch(track.name, track.artists, duration, new Set([asin]), isrc);
   var id = resolvedAmazonMetadataASIN(candidate);
   if (!id || id === asin) return null;
   requireActiveAmazonResolution();
@@ -3440,9 +3535,17 @@ function isLikelySpotifyId(id) {
   return typeof id === "string" && /^[A-Za-z0-9]{22}$/.test(id.trim());
 }
 
-function resolveAmazonURL(isrc, spotifyID, deezerID) {
+function resolveAmazonURL(isrc, spotifyID, deezerID, appleID) {
   if (utils && typeof utils.isDownloadCancelled === "function" && utils.isDownloadCancelled()) throw amazonCancelledError();
   requireAmazonResolutionBudget(0);
+  // The host sends the source ID in spotify_id, without a storefront.
+  // Use the Apple extension's default song URL only for a known Apple source.
+  if (appleID) {
+    var appleURL = resolveAmazonURLFromPage("https://music.apple.com/us/song/" + appleID);
+    requireActiveAmazonResolution();
+    var linked = acceptResolvedAmazonTrackURL(appleURL, "Apple Music SongLink page");
+    if (linked) return linked;
+  }
   deezerID = String(deezerID || "").trim();
   if (!/^[1-9][0-9]*$/.test(deezerID)) deezerID = "";
   // Like the native resolver, translate an ISRC to a catalog URL first.
@@ -3808,6 +3911,76 @@ function fetchHomeFeed() {
   return formatHomeFeedData(fallbackResult.data);
 }
 
+// Endpoint of the "See all" page behind a home section, by the kind in its link.
+var HOME_SECTION_METHODS = {
+  "tracks": "showCatalogTracks",
+  "albums": "showCatalogAlbums",
+  "music-items": "showCatalogMusicItems"
+};
+
+function homeSectionId(shoveler) {
+  var link = String(findFirst(shoveler.seeMoreItem, "deeplink", 0) || "");
+  var match = /^\/browse\/(tracks|albums|music-items)\/home\/recommendation\/([0-9a-f-]{36})$/.exec(link);
+  return match ? match[1] + ":" + match[2] : "";
+}
+
+function callHomeSection(kind, listId, next) {
+  var ctx = _currentContext;
+  var uri = "uri://home/recommendation/" + listId;
+  // Amazon answers with an error dialog unless the page URL is the list's own.
+  var pageUrl = ctx.musicBaseURL + "/browse/" + kind + "/home/recommendation/" + listId;
+  var path = "/" + HOME_SECTION_METHODS[kind];
+  if (kind === "music-items") path += "/" + encodeURIComponent(uri.replace(/\//g, "_SLASH_"));
+  var body = {
+    id: uri,
+    userHash: JSON.stringify({ level: "LIBRARY_MEMBER" }),
+    headers: buildHeaders(ctx, pageUrl)
+  };
+  if (next) body.next = JSON.stringify(next);
+  var res = fetch(CONFIG.skillBaseURL + path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "text/plain;charset=UTF-8",
+      "User-Agent": getRandomUA(),
+      "Origin": ctx.musicBaseURL,
+      "Referer": pageUrl
+    },
+    body: JSON.stringify(body)
+  });
+  if (!res || !res.ok) throw new Error("Amazon Music section request failed: HTTP " + (res ? res.status : 0));
+  return JSON.parse(res.text());
+}
+
+function findHomeListing(data) {
+  var widgets = [];
+  findAllByInterface(data,
+    "Web.TemplatesInterface.v1_0.Touch.WidgetsInterface.DescriptiveListingWidgetElement", widgets, 0);
+  findAllByInterface(data,
+    "Web.TemplatesInterface.v1_0.Touch.WidgetsInterface.VisualListingWidgetElement", widgets, 0);
+  return widgets[0] || null;
+}
+
+function fetchHomeSection(kind, listId) {
+  initSession();
+  var listing = findHomeListing(callHomeSection(kind, listId));
+  if (!listing) throw new Error("Amazon Music section is unavailable");
+  // The service sends 20 entries at a time, so one more request gives 40.
+  try {
+    var next = /[?&]next=([^&"]+)/.exec(JSON.stringify(listing.onEndOfWidget || ""));
+    if (next) {
+      var more = callHomeSection(kind, listId, JSON.parse(decodeURIComponent(next[1])));
+      var added = more.methods && more.methods[0] && more.methods[0].items;
+      if (Array.isArray(added)) listing.items = listing.items.concat(added);
+    }
+  } catch (e) {
+    L("warn", "[Amazon] Second page of a home section failed:", String(e));
+  }
+  var feed = formatHomeFeedData({ methods: [listing] });
+  if (!feed.sections.length) throw new Error("Amazon Music section is empty");
+  if (kind === "tracks") feed.sections[0].ranked = true;
+  return feed;
+}
+
 function formatHomeFeedData(data) {
   var sections = [];
   if (!data || !data.methods) {
@@ -3954,6 +4127,7 @@ function formatHomeFeedData(data) {
 
       // Cover image
       if (item.image) coverUrl = ensureHighResCoverUrl(item.image);
+      if (itemType === "artist" || itemType === "playlist") coverUrl = screenImageUrl(coverUrl);
 
       // Duration (for tracks)
       if (itemType === "track") {
@@ -3991,11 +4165,17 @@ function formatHomeFeedData(data) {
     }
 
     if (items.length > 0) {
-      sections.push({
+      var section = {
         uri: "",
         title: sectionTitle,
         items: items
-      });
+      };
+      var more = homeSectionId(shoveler);
+      if (items.every(function (entry) { return entry.type === "track"; })) section.layout = "quick-picks";
+      // The only song list of this page is the storefront's chart.
+      if (more.indexOf("tracks:") === 0) section.ranked = true;
+      if (more) section.more = more;
+      sections.push(section);
     }
   }
 
@@ -4007,10 +4187,20 @@ function formatHomeFeedData(data) {
   };
 }
 
-function getHomeFeed() {
+function getHomeFeed(options) {
+  var sectionId = options && options.section;
+  var list = null;
+  if (sectionId !== undefined && sectionId !== null) {
+    list = /^(tracks|albums|music-items):([0-9a-f-]{36})$/.exec(String(sectionId));
+    if (!list) return { success: false, error: "Unknown Amazon Music section", sections: [] };
+    var cacheKey = "homesection|" + _homeCountry + "|" + list[0];
+    var cached = cacheGet(cacheKey);
+    if (cached) return cached;
+  }
   var previousContext = _currentContext;
   _currentContext = createHomeFeedContext();
   try {
+    if (list) return cacheSet(cacheKey, fetchHomeSection(list[1], list[2]));
     return fetchHomeFeed();
   } catch (e) {
     L("error", "[Amazon] getHomeFeed failed: " + String(e));
@@ -4177,11 +4367,14 @@ registerExtension({
     }
 
     // Fallback: resolve ASIN via SongLink (untuk track dari sumber lain)
-    var amazonURL = resolveAmazonURL(isrc, spotifyID, deezerID);
+    var source = options && options.track;
+    var fromApple = source && source.provider_id === "apple-music";
+    var appleID = fromApple && /^[1-9]\d{0,17}$/.test(spotifyID) ? spotifyID : null;
+    var amazonURL = resolveAmazonURL(isrc, spotifyID, deezerID, appleID);
     var asin = extractResolvedTrackASIN(amazonURL);
     var catalogTrack = null;
-    var rejectedASIN = null;
-    if (asin && expectedMs > 0) {
+    var excluded = new Set();
+    if (asin && (expectedMs > 0 || appleID)) {
       requireActiveAmazonResolution();
       try {
         catalogTrack = getCanonicalCatalogTrack(asin);
@@ -4190,14 +4383,29 @@ registerExtension({
         L("warn", "[Amazon] Could not verify linked track in the catalog:", String(error));
       }
       requireActiveAmazonResolution();
-      if (catalogTrack && !amazonRecordingMatches(catalogTrack, trackName, artistName, expectedMs, isrc)) {
+      if (appleID && (!catalogTrack || !catalogTrack.name || !catalogTrack.artists)) {
+        // The host does not supply the original Apple storefront. Verify a
+        // link before using it, or fall back to the album and song catalog.
+        asin = null;
+      } else if (catalogTrack && !amazonRecordingMatches(catalogTrack, trackName, artistName, expectedMs, isrc)) {
         L("warn", "[Amazon] Linked recording differs from request:", asin, expectedMs, catalogTrack.duration_ms);
-        rejectedASIN = asin;
+        excluded.add(asin);
         asin = null;
       }
     }
     if (!asin) {
-      catalogTrack = resolveAmazonTrackBySearch(trackName, artistName, expectedMs, rejectedASIN, isrc);
+      try {
+        catalogTrack = fromApple && resolveAmazonTrackByAlbum(source.album_name, trackName, artistName,
+          expectedMs, excluded, isrc);
+        if (!catalogTrack) {
+          catalogTrack = resolveAmazonTrackBySearch(trackName, artistName, expectedMs, excluded, isrc, true);
+        }
+      } catch (error) {
+        requireActiveAmazonResolution();
+        if (error && error.code === "search_refused") return { available: false, reason: "amazon_search_refused" };
+        if (error && error.code === "search_unavailable") return { available: false, reason: "amazon_search_unavailable" };
+        throw error;
+      }
       asin = catalogTrack && normalizeASIN(catalogTrack.id);
     }
     if (!asin) {

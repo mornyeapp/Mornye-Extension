@@ -216,3 +216,190 @@ test('simplifying Apple credits keeps artist, duration and recording checks', ()
     assert.equal(app.context.resolveAmazonTrackBySearch('Signal (with Guest Artist)', 'Lead Artist', 180000), null);
   }
 });
+
+const appleTitle = 'Jab Mila Tu';
+const appleArtists = 'Vishal & Shekhar & Vishal Dadlani';
+const appleAlbum = 'I Hate Luv Storys (Original Motion Picture Soundtrack)';
+const appleOptions = {
+  track: { provider_id: 'apple-music', album_name: appleAlbum },
+  spotify_id: '372906475', deezer_id: '98068114', duration_ms: 252000,
+};
+const recording = {
+  id: 'B003UY7Q00', name: appleTitle, item_type: 'track', provider_id: 'amazon',
+  artists: 'Vishal Dadlani, Shekhar Ravjiani & Anvita Dutt Guptan',
+  isrc: 'INS171000174', duration_ms: 252000,
+  external_urls: 'https://music.amazon.com/tracks/B003UY7Q00',
+};
+const checkApple = app => app.extension.checkAvailability(recording.isrc, appleTitle, appleArtists, appleOptions);
+
+test('Apple metadata resolves the source song and accepts verified reordered credits', () => {
+  const appleURL = webURL('https://music.apple.com/us/song/372906475');
+  const app = runtime(url => url === appleURL
+    ? { ok: true, text: () => page(recording.external_urls) }
+    : { ok: false, status: 403 });
+  app.context.getCanonicalCatalogTrack = id => id === recording.id ? recording : null;
+  const result = checkApple(app);
+  assert.equal(result.track_id, recording.id);
+  assert.equal(result.prepared_context.web_metadata.isrc, recording.isrc);
+  assert.deepEqual(app.calls.map(call => call.url), [appleURL]);
+  assert.deepEqual(app.signedCalls, []);
+});
+
+test('only an Apple source with a numeric song ID can use the Apple link', () => {
+  for (const [owner, id] of [['other', '372906475'], ['apple-music', '123?i=456'], ['', '372906475']]) {
+    const app = runtime(() => ({ ok: true, text: () => page() }));
+    app.extension.checkAvailability('', 'Signal', 'Artist', {
+      spotify_id: id, deezer_id: '123', track: { provider_id: owner, id: '372906475' },
+    });
+    assert.deepEqual(app.calls.map(call => call.url), [webURL(deezerURL)]);
+  }
+});
+
+test('a shared contributor alone cannot override recording and version checks', () => {
+  const { context } = runtime(() => assert.fail('unexpected request'));
+  const matches = fields => context.amazonRecordingMatches(
+    { ...recording, ...fields }, appleTitle, appleArtists, 252000, recording.isrc,
+  );
+  assert.equal(matches({}), true);
+  for (const fields of [
+    { isrc: '' }, { isrc: 'INS171000175' }, { duration_ms: 0 }, { duration_ms: 180000 },
+    { name: appleTitle + ' (Live)' }, { name: appleTitle + ' (Remix)' }, { name: '' },
+    { artists: 'Vishal, Someone Else' }, { artists: 'Unrelated Artist' },
+  ]) assert.equal(matches(fields), false, JSON.stringify(fields));
+});
+
+test('an exact album can recover the recording when the link services miss', () => {
+  const app = runtime(() => assert.fail('unexpected request'));
+  app.context.resolveAmazonURL = () => null;
+  const albums = [];
+  app.context.customSearchSync = (query, options) => {
+    if (options.filter !== 'albums') return [];
+    assert.equal(query, appleAlbum);
+    return [
+      { item_type: 'album', id: 'B000000001', name: appleAlbum + ' (Live)' },
+      { item_type: 'album', id: 'B003UY2K4W', name: appleAlbum },
+    ];
+  };
+  app.context.getAlbum = id => {
+    albums.push(id);
+    return { tracks: [{ ...recording, id: 'B000000003', isrc: 'INS171000175' }, recording] };
+  };
+  assert.equal(checkApple(app).track_id, recording.id);
+  assert.deepEqual(albums, ['B003UY2K4W']);
+  assert.deepEqual(app.signedCalls, []);
+});
+
+test('an album row with missing ISRC must be verified before accepting different credits', () => {
+  const app = runtime(() => assert.fail('unexpected request'));
+  app.context.resolveAmazonURL = () => null;
+  app.context.customSearchSync = (_, options) => options.filter === 'albums'
+    ? [{ item_type: 'album', id: 'B003UY2K4W', name: appleAlbum }] : [];
+  app.context.getAlbum = () => ({ tracks: [{ ...recording, isrc: '', duration_ms: 0 }] });
+  let calls = 0;
+  app.context.getCanonicalCatalogTrack = () => ++calls === 1 ? { ...recording, isrc: 'INS171000175' } : recording;
+  assert.equal(checkApple(app).available, false);
+  assert.equal(calls, 1);
+  assert.equal(checkApple(app).track_id, recording.id);
+  assert.equal(calls, 2);
+});
+
+test('cancellation during the album lookup stops further matching', () => {
+  let cancelled = false;
+  const app = runtime(() => assert.fail('unexpected request'), { isDownloadCancelled: () => cancelled });
+  app.context.resolveAmazonURL = () => null;
+  app.context.customSearchSync = (_, options) => {
+    if (options.filter !== 'albums') return [];
+    cancelled = true;
+    return [{ item_type: 'album', id: 'B003UY2K4W', name: appleAlbum }];
+  };
+  app.context.getAlbum = () => assert.fail('cancelled');
+  assert.throws(() => checkApple(app), error => error.code === 'CANCELLED');
+});
+
+test('Apple metadata to Amazon album uses the real search, album and track parsers offline', () => {
+  const album = 'B003UY2K4W';
+  const schema = {
+    '@type': 'MusicAlbum', '@id': 'https://music.amazon.com/albums/' + album, name: appleAlbum,
+    track: [{ '@type': 'MusicRecording', '@id': recording.external_urls, name: appleTitle,
+      duration: 'PT4M12S', isrcCode: recording.isrc }],
+  };
+  const widget = 'Web.TemplatesInterface.v1_0.Touch.WidgetsInterface.';
+  const queries = [];
+  const app = runtime((url, options) => {
+    const endpoint = new URL(url);
+    if (endpoint.hostname === 'song.link') return { ok: true, text: () => page(amazonURL, false) };
+    if (endpoint.hostname === 'songstats.com') return { ok: false, status: 403 };
+    if (endpoint.pathname === '/config.json') return { ok: true, status: 200, json: () => ({
+      deviceId: 'fixture', sessionId: 'fixture', csrf: { token: 'test', ts: '1', rnd: '2' },
+    }) };
+    if (endpoint.pathname === '/api/showSearch') {
+      queries.push(JSON.parse(options.body).suggestedKeyword);
+      return { ok: true, status: 200, json: () => ({ methods: [{
+        interface: widget + 'VisualShovelerWidgetElement', items: [{
+          interface: widget + 'SquareVerticalItemElement', primaryText: appleAlbum,
+          primaryLink: { deeplink: '/albums/' + album },
+        }],
+      }] }) };
+    }
+    if (endpoint.pathname === '/api/showHome') return { ok: true, status: 200, text: () => JSON.stringify({
+      methods: [{ innerHTML: JSON.stringify(schema) }, {
+        interface: widget + 'DescriptiveRowItemElement', primaryText: appleTitle,
+        primaryTextLink: { deeplink: '/albums/' + album + '?trackAsin=' + recording.id },
+        secondaryText1: recording.artists, secondaryText3: '04:12',
+      }],
+    }) };
+    assert.fail('unexpected request');
+  });
+  const result = checkApple(app);
+  assert.equal(result.track_id, recording.id);
+  assert.equal(result.prepared_context.web_metadata.isrc, recording.isrc);
+  assert.equal(result.prepared_context.web_metadata.duration_ms, 252000);
+  assert.deepEqual(queries, [appleAlbum]);
+  assert.equal(app.calls.length, 6);
+  assert.deepEqual(app.signedCalls, []);
+});
+
+test('a conflicting album row cannot reappear as an unverified song search hit', () => {
+  const app = runtime(() => assert.fail('unexpected request'));
+  app.context.resolveAmazonURL = () => null;
+  app.context.customSearchSync = (_, options) => options.filter === 'albums'
+    ? [{ item_type: 'album', id: 'B003UY2K4W', name: appleAlbum }]
+    : [{ ...recording, isrc: '', artists: appleArtists }];
+  app.context.getAlbum = () => ({ tracks: [{ ...recording, isrc: 'INS171000175' }] });
+  assert.equal(checkApple(app).available, false);
+});
+
+test('a transport failure during availability does not become an empty search', () => {
+  const app = runtime(() => assert.fail('unexpected request'));
+  app.context.resolveAmazonURL = () => null;
+  app.context.callShowSearch = () => null;
+  assert.equal(checkApple(app).reason, 'amazon_search_unavailable');
+});
+
+test('Apple links are checked even when the host has no duration', () => {
+  const app = runtime(() => ({ ok: true, text: () => page(recording.external_urls) }));
+  app.context.getCanonicalCatalogTrack = () => ({ ...recording, isrc: 'INS171000175' });
+  app.context.customSearchSync = () => [];
+  const result = app.extension.checkAvailability(recording.isrc, appleTitle, appleArtists,
+    { ...appleOptions, duration_ms: 0 });
+  assert.equal(result.available, false);
+});
+
+test('a missing linked recording falls back to catalog search', () => {
+  const app = runtime(() => ({ ok: true, text: () => page(amazonURL) }));
+  app.context.getCanonicalCatalogTrack = () => null;
+  app.context.customSearchSync = (_, options) => options.filter === 'songs' ? [recording] : [];
+  assert.equal(checkApple(app).track_id, recording.id);
+});
+
+test('the availability budget stops the album fallback after search', () => {
+  let budget = 5000;
+  const app = runtime(() => assert.fail('unexpected request'), { getResolutionRemainingMs: () => budget });
+  app.context.resolveAmazonURL = () => null;
+  app.context.customSearchSync = () => {
+    budget = 0;
+    return [{ item_type: 'album', id: 'B003UY2K4W', name: appleAlbum }];
+  };
+  app.context.getAlbum = () => assert.fail('out of time');
+  assert.throws(() => checkApple(app), error => error.code === 'RESOLUTION_TIMEOUT');
+});

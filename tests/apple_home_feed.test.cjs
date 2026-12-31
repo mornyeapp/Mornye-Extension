@@ -98,6 +98,61 @@ test('explicit flags reach songs, albums and matching heroes without treating un
   assert.equal(sections[1].items[2].explicit, false);
 });
 
+const colored = (bgColor) => ({ dictionary: { url: 'https://example.test/{w}x{h}{c}.{f}', bgColor } });
+const roomHeader = (id, kind = 'RoomPageIntent') => ({ item: { titleLink: {
+  title: 'Example shelf', segue: { destination: { intent: { id, $kind: kind } } },
+} } });
+
+test('sections carry artwork colours, song rows and the id of their full list', () => {
+  const { registered } = runtime(page([
+    { itemKind: 'flowcaseLockup', items: [item('album', '1', {
+      artwork: colored('AABBCC'), coverArtwork: colored('010203'),
+    })] },
+    { itemKind: 'trackLockup', header: roomHeader('42'), items: [
+      item('song', '2', { artwork: colored('0a0b0c') }), item('song', '3', { artwork: colored('none') }),
+    ] },
+    { itemKind: 'squareLockup', header: roomHeader('../new'), items: [item('album', '4')] },
+    { itemKind: 'squareLockup', header: roomHeader('43', 'OtherIntent'), items: [item('album', '5')] },
+  ]));
+  const [hero, songs, malformed, other] = registered.getHomeFeed().sections;
+  assert.equal(hero.items[0].color, '#aabbcc');
+  assert.equal(songs.layout, 'quick-picks');
+  assert.equal(songs.more, 'room:42');
+  assert.ok(!('ranked' in songs));
+  assert.equal(songs.items[0].color, '#0a0b0c');
+  assert.ok(!('color' in songs.items[1]));
+  assert.equal(malformed.layout, 'shelf');
+  assert.ok(!('more' in malformed) && !('more' in other));
+});
+
+test('a room page returns up to 100 entries and is cached per storefront', () => {
+  const body = page([{ itemKind: 'trackLockup', items: Array.from({ length: 120 }, (_, n) => item('song', String(n + 1))) }])
+    .replace('{"sections"', '{"header":{"title":"All songs"},"sections"');
+  const { registered, calls } = runtime(body);
+  const result = registered.getHomeFeed({ section: 'room:42' });
+  assert.equal(result.success, true);
+  assert.equal(result.sections[0].title, 'All songs');
+  assert.equal(result.sections[0].layout, 'quick-picks');
+  assert.equal(result.sections[0].items.length, 100);
+  assert.ok(!('more' in result.sections[0]));
+  registered.getHomeFeed({ section: 'room:42' });
+  registered.getHomeFeed();
+  registered.initialize({ storefront: 'jp' });
+  registered.getHomeFeed({ section: 'room:42' });
+  assert.deepEqual(calls, ['https://music.apple.com/us/room/42', 'https://music.apple.com/us/new',
+    'https://music.apple.com/jp/room/42']);
+});
+
+test('unknown section ids fail without a request', () => {
+  const { registered, calls } = runtime(page([{ items: [item('album', '1')] }]));
+  for (const section of ['', '42', 'room:', 'room:42/../new', 'room:abc', 'https://example.test/room/42']) {
+    const result = registered.getHomeFeed({ section });
+    assert.equal(result.success, false, section);
+    assert.equal(result.sections.length, 0);
+  }
+  assert.equal(calls.length, 0);
+});
+
 for (const body of ['<html>Unavailable</html>', page([]),
   '<script id="serialized-server-data">invalid</script>']) {
   test(`invalid feed returns a recoverable error: ${body.slice(0, 30)}`, () => {

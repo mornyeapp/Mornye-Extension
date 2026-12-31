@@ -55,6 +55,8 @@ const RELATED_SEED_LIMIT = 5;
 const RELATED_RADIO_TRACK_LIMIT = 50;
 const RELATED_MATCH_DURATION_TOLERANCE_MS = 15000;
 const spotifyRadioPlaylistCache = new Map();
+const homeSectionCache = new Map();
+const HOME_SECTION_URI = /^spotify:section:[A-Za-z0-9]{22}$/;
 
 function metadataCacheGet(cache, key) {
   if (!key || !cache.has(key)) return null;
@@ -141,6 +143,7 @@ function cleanup() {
   deezerTrackMetadataCache.clear();
   deezerAlbumMetadataCache.clear();
   spotifyRadioPlaylistCache.clear();
+  homeSectionCache.clear();
 }
 
 function tokenIsUsable(token, expiry) {
@@ -3226,7 +3229,11 @@ function enrichTrack(track) {
   return track;
 }
 
-function fetchHomeFeed() {
+function fetchHomeFeed(sectionUri) {
+  if (sectionUri) {
+    const cached = metadataCacheGet(homeSectionCache, sectionUri);
+    if (cached) return cached;
+  }
   log.info("Fetching Spotify home feed...");
 
   ensureInitialized();
@@ -3267,13 +3274,45 @@ function fetchHomeFeed() {
     },
   };
 
+  if (sectionUri) {
+    // The current web player's home query takes a limit, so one request holds
+    // the whole list. Its section query always answers with the first 20.
+    payload.variables = {
+      timeZone: timeZone,
+      sp_t: "",
+      homeEndUserIntegration: "INTEGRATION_WEB_PLAYER",
+      includeHomeChapterVideoCards: false,
+      includeEpisodeContentRatingsV2: false,
+      sectionItemsLimit: 100,
+    };
+    payload.extensions.persistedQuery.sha256Hash =
+      "b15801631eddd11480e2ffff75f2e7e68678c3f2fa4e9893829ee6b7dff1ff0b";
+  }
+
   try {
     const response = query(payload);
-    return formatHomeFeedData(response);
+    const feed = formatHomeFeedData(response);
+    if (!sectionUri) return feed;
+    feed.sections = feed.sections.filter(function (section) {
+      return section.uri === sectionUri;
+    });
+    if (!feed.sections.length) {
+      throw new Error("Spotify section is unavailable");
+    }
+    delete feed.sections[0].more;
+    return metadataCachePut(homeSectionCache, sectionUri, feed);
   } catch (e) {
     log.error("fetchHomeFeed failed:", e.message);
     return { success: false, error: e.message, sections: [] };
   }
+}
+
+function spotifyImageColor(image) {
+  const color = getNestedValue(image, "extractedColors.colorDark");
+  const hex = String((color && color.hex) || "");
+  return color && color.isFallback !== true && /^#[0-9a-f]{6}$/i.test(hex)
+    ? hex.toLowerCase()
+    : "";
 }
 
 function formatHomeFeedData(data) {
@@ -3288,7 +3327,10 @@ function formatHomeFeedData(data) {
 
   for (const sectionItem of sectionsData) {
     const sectionData = sectionItem.data || {};
-    const sectionTitle = getNestedValue(sectionData, "title.text") || "";
+    const sectionTitle =
+      getNestedValue(sectionData, "title.text") ||
+      getNestedValue(sectionData, "title.transformedLabel") ||
+      "";
     const sectionUri = sectionItem.uri || "";
 
     if (!sectionTitle) continue;
@@ -3313,6 +3355,7 @@ function formatHomeFeedData(data) {
         contentData.name || getNestedValue(contentData, "profile.name") || "";
 
       let coverUrl = "";
+      let cover = null;
       let artistNames = "";
       let description = "";
       let albumId = "";
@@ -3320,9 +3363,8 @@ function formatHomeFeedData(data) {
       let durationMs = 0;
 
       if (itemType === "track") {
-        coverUrl = spotifyBestImage(
-          getNestedValue(contentData, "albumOfTrack.coverArt"),
-        );
+        cover = getNestedValue(contentData, "albumOfTrack.coverArt");
+        coverUrl = spotifyBestImage(cover);
         durationMs =
           getNestedValue(contentData, "duration.totalMilliseconds") ||
           getNestedValue(contentData, "trackDuration.totalMilliseconds") ||
@@ -3361,7 +3403,8 @@ function formatHomeFeedData(data) {
             .join(", ");
         }
       } else if (itemType === "album") {
-        coverUrl = spotifyBestImage(contentData.coverArt);
+        cover = contentData.coverArt;
+        coverUrl = spotifyBestImage(cover);
         let artistItems = getNestedValue(contentData, "artists.items") || [];
         if (artistItems.length === 0) {
           const artistName =
@@ -3382,20 +3425,19 @@ function formatHomeFeedData(data) {
             .join(", ");
         }
       } else if (itemType === "playlist") {
-        coverUrl = spotifyBestImage(
-          getNestedValue(contentData, "images.items.0"),
-        );
+        cover = getNestedValue(contentData, "images.items.0");
+        coverUrl = spotifyBestImage(cover);
         description = contentData.description || "";
         artistNames = getNestedValue(contentData, "ownerV2.data.name") || "";
       } else if (itemType === "artist") {
-        coverUrl = spotifyBestImage(
-          getNestedValue(contentData, "visuals.avatarImage"),
-        );
+        cover = getNestedValue(contentData, "visuals.avatarImage");
+        coverUrl = spotifyBestImage(cover);
       } else if (itemType === "station") {
-        coverUrl = getNestedValue(contentData, "image.sources.0.url") || "";
+        cover = contentData.image;
+        coverUrl = getNestedValue(cover, "sources.0.url") || "";
       }
 
-      items.push({
+      const entry = {
         id: itemId,
         uri: uri,
         type: itemType,
@@ -3407,15 +3449,32 @@ function formatHomeFeedData(data) {
         album_name: albumName,
         duration_ms: durationMs,
         provider_id: "spotify-web",
-      });
+      };
+      const color = spotifyImageColor(cover);
+      if (color) entry.color = color;
+      items.push(entry);
     }
 
     if (items.length > 0) {
-      sections.push({
+      const total =
+        Number(getNestedValue(sectionItem, "sectionItems.totalCount")) || 0;
+      const section = {
         uri: sectionUri,
         title: sectionTitle,
         items: items,
-      });
+      };
+      if (
+        items.every(function (entry) {
+          return entry.type === "track";
+        })
+      ) {
+        section.layout = "quick-picks";
+      }
+      if (total > 0) section.total = total;
+      if (total > sectionItems.length && HOME_SECTION_URI.test(sectionUri)) {
+        section.more = sectionUri;
+      }
+      sections.push(section);
     }
   }
 
@@ -3518,9 +3577,17 @@ function formatBrowseData(data) {
   };
 }
 
-function getHomeFeed() {
+function getHomeFeed(options) {
+  const sectionUri = options && options.section;
+  if (
+    sectionUri !== undefined &&
+    sectionUri !== null &&
+    !HOME_SECTION_URI.test(String(sectionUri))
+  ) {
+    return { success: false, error: "Unknown Spotify section", sections: [] };
+  }
   try {
-    return fetchHomeFeed();
+    return fetchHomeFeed(sectionUri);
   } catch (e) {
     log.error("getHomeFeed failed:", e.message);
     return { success: false, error: e.message, sections: [] };
