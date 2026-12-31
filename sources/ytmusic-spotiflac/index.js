@@ -1541,10 +1541,7 @@ function tryInnerTubeCandidateDownload(
         candidate.clientName,
         "itag=" + candidate.itag,
       );
-      return buildDownloadSuccess(
-        directResult.path || directAttempt.path,
-        coverURL,
-      );
+      return buildDownloadSuccess(directAttempt, coverURL);
     }
 
     L(
@@ -1583,10 +1580,7 @@ function tryInnerTubeCandidateDownload(
             refreshedCandidate.clientName,
             "itag=" + refreshedCandidate.itag,
           );
-          return buildDownloadSuccess(
-            retryResult.path || retryAttempt.path,
-            coverURL,
-          );
+          return buildDownloadSuccess(retryAttempt, coverURL);
         }
         L(
           "warn",
@@ -1727,26 +1721,14 @@ function isGoogleVideoURL(url) {
 }
 
 function outputPathWithExtension(outputPath, extension) {
-  var actualOutputPath = outputPath;
-  var normalizedExt = String(extension || "").trim();
-  if (!normalizedExt) return actualOutputPath;
+  var normalizedExt = String(extension || "").trim().toLowerCase();
+  if (!normalizedExt || !outputPath) return outputPath;
   if (normalizedExt.charAt(0) !== ".") normalizedExt = "." + normalizedExt;
 
+  var start = Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\")) + 1;
   var dotIdx = outputPath.lastIndexOf(".");
-  if (dotIdx >= 0) {
-    var currentExt = outputPath.substring(dotIdx).toLowerCase();
-    if (currentExt !== normalizedExt) {
-      actualOutputPath = outputPath.substring(0, dotIdx) + normalizedExt;
-      L(
-        "info",
-        "[YTMusic] Corrected output extension:",
-        currentExt,
-        "->",
-        normalizedExt,
-      );
-    }
-  }
-  return actualOutputPath;
+  var stem = dotIdx > start ? outputPath.substring(0, dotIdx) : outputPath;
+  return stem + normalizedExt;
 }
 
 function audioCodecForExtension(ext) {
@@ -1760,39 +1742,26 @@ function audioCodecForExtension(ext) {
       return "aac";
     case ".mp3":
       return "mp3";
-    case ".flac":
-      return "flac";
     default:
       return "";
   }
 }
 
-// Build a successful download result that reports the ACTUAL container/codec
-// of the written file. YouTube audio is typically Opus/AAC, never FLAC, so the
-// host must not assume the requested .flac extension. Reporting the real
-// extension lets the generic pipeline name the file and embed metadata with the
-// correct format instead of treating Opus bytes as FLAC.
-function buildDownloadSuccess(filePath, coverUrl) {
+// The host can return a temporary path with a provisional suffix. Keep it
+// for reading the bytes, but report the format of the successful transfer.
+function buildDownloadSuccess(attempt, coverUrl) {
+  var ext = attempt.extension;
   var result = {
     success: true,
-    file_path: filePath || "",
+    file_path: attempt.result.path || attempt.path,
+    actual_extension: ext,
+    output_extension: ext,
     cover_url: coverUrl || "",
     bit_depth: 0,
     sample_rate: 0,
   };
-
-  var path = String(filePath || "");
-  var dotIdx = path.lastIndexOf(".");
-  if (dotIdx >= 0) {
-    var ext = path.substring(dotIdx).toLowerCase();
-    if (ext && ext.length <= 5) {
-      result.actual_extension = ext;
-      result.output_extension = ext;
-      var codec = audioCodecForExtension(ext);
-      if (codec) result.audio_codec = codec;
-    }
-  }
-
+  var codec = audioCodecForExtension(ext);
+  if (codec) result.audio_codec = codec;
   return result;
 }
 
@@ -1823,6 +1792,7 @@ function downloadAudioURL(
 
   return {
     path: actualOutputPath,
+    extension: outputExtension,
     result: file.download(downloadURL, actualOutputPath, options),
   };
 }
@@ -6558,7 +6528,6 @@ registerExtension({
       downloadOptions,
     );
     var downloadResult = downloadAttempt.result;
-    var actualOutputPath = downloadAttempt.path;
 
     if (
       (!downloadResult || !downloadResult.success) &&
@@ -6585,7 +6554,6 @@ registerExtension({
           downloadOptions,
         );
         downloadResult = downloadAttempt.result;
-        actualOutputPath = downloadAttempt.path;
       } catch (fallbackError) {
         L(
           "error",
@@ -6614,10 +6582,7 @@ registerExtension({
       "via",
       downloadSource,
     );
-    return buildDownloadSuccess(
-      downloadResult.path || actualOutputPath,
-      downloadCoverUrl,
-    );
+    return buildDownloadSuccess(downloadAttempt, downloadCoverUrl);
   },
 
   getDownloadUrl: function () {

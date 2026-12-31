@@ -1,7 +1,7 @@
 {
   "name": "ytmusic-spotiflac",
   "displayName": "YouTube Music",
-  "version": "2.4.11",
+  "version": "2.4.12",
   "description": "YouTube Music metadata and download provider with native album, artist, explicit, release, and song-credit metadata plus validated catalog enrichment.",
   "type": ["metadata_provider", "download_provider"],
   "icon": "icon.jpg",
@@ -36,6 +36,8 @@
     "homeFeedRegionSetting": "homeCountry",
     "relatedTracks": true,
     "downloadFallbackTier": "low_res",
+    "downloadOutputExtension": ".opus",
+    "preserveNativeOutputExtensions": [".opus", ".m4a", ".mp3"],
     "networkTimeoutSeconds": 15,
     "shareUrlTemplates": {
       "album": "https://music.youtube.com/browse/{id}",

@@ -93,6 +93,60 @@ test('a broken signature on the first format does not discard other Opus audio',
   assert.equal(result.extension, '.opus');
 });
 
+test('download defaults give the queue a native filename for best audio', () => {
+  const manifest = require('../sources/ytmusic-spotiflac/manifest.json');
+  const { c } = runtime();
+  assert.equal(manifest.capabilities.downloadOutputExtension, c.preferredAudioExtension());
+  assert.ok(manifest.capabilities.preserveNativeOutputExtensions.includes('.m4a'));
+});
+
+test('the chosen audio format survives a provisional path returned by the host', () => {
+  for (const [suffix, codec] of [['.opus', 'opus'], ['.m4a', 'aac']]) {
+    const { c, extension } = runtime();
+    extension.initialize({ preferredFormat: suffix.slice(1) });
+    c.INNERTUBE_CLIENTS = [{ name: 'example' }];
+    c._tryInnerTubeClient = () => ({
+      clientName: 'example', extension: suffix, url: 'https://media.example.test/audio',
+    });
+    c.file.download = (_, output) => {
+      assert.equal(output, '/music/song' + suffix);
+      return { success: true, path: '/cache/working.flac' };
+    };
+    const result = c.tryInnerTubeDownloadsLazily('id', {}, '/music/song.flac', '', '');
+    assert.equal(result.file_path, '/cache/working.flac');
+    assert.equal(result.actual_extension, suffix);
+    assert.equal(result.output_extension, suffix);
+    assert.equal(result.audio_codec, codec);
+  }
+});
+
+test('the last successful fallback supplies its own format even with a stale filename', () => {
+  const { c, calls, extension } = runtime();
+  c.resolveDownloadCoverUrl = () => '';
+  c.getYouTubePageInfo = () => ({});
+  c.tryInnerTubeDownloadsLazily = () => null;
+  c.requestCobaltAudioDownload = () => ({ url: 'https://media.example.test/first', extension: '.opus' });
+  c.requestYt1dAudioDownload = () => ({ url: 'https://media.example.test/last', extension: '.mp3' });
+  c.file.download = (_, output) => {
+    calls.downloads.push(output);
+    return output.endsWith('.opus') ? { success: false } : { success: true, path: '/cache/item.flac' };
+  };
+  const result = extension.download('id', 'best', '/music/item.opus');
+  assert.deepEqual(calls.downloads, ['/music/item.opus', '/music/item.mp3']);
+  assert.equal(result.file_path, '/cache/item.flac');
+  assert.equal(result.actual_extension, '.mp3');
+  assert.equal(result.output_extension, '.mp3');
+  assert.equal(result.audio_codec, 'mp3');
+});
+
+test('audio output names preserve dotted directories and extensionless stems', () => {
+  const { c } = runtime();
+  for (const stem of ['track', '/music/v1.2/track', '/music/.hidden', 'C:\\v1.2\\track']) {
+    assert.equal(c.outputPathWithExtension(stem, '.opus'), stem + '.opus');
+  }
+  assert.equal(c.outputPathWithExtension('/music/Track.01.FLAC', '.m4a'), '/music/Track.01.m4a');
+});
+
 test('Opus from a later client wins over earlier AAC without downloading AAC', () => {
   const { c, calls } = runtime();
   c.INNERTUBE_CLIENTS = [{ name: 'first' }, { name: 'second' }];

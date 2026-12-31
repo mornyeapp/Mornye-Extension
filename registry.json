@@ -85,10 +85,10 @@
       "id": "ytmusic-spotiflac",
       "name": "ytmusic-spotiflac",
       "display_name": "YouTube Music",
-      "version": "2.4.11",
+      "version": "2.4.12",
       "description": "YouTube Music metadata and download provider with native album, artist, explicit, release, and song-credit metadata plus validated catalog enrichment.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/ytmusic-spotiflac.sflx",
-      "sha256": "ad868415ef0a098f3a3841bf94f79f6cbbac5b59391fe0f85bcfdaa2265b280c",
+      "sha256": "6405c427290ab31f35676d7d52321825747c2ae09994409dd13d2ebf6775a6d8",
       "icon_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/icons/ytmusic-spotiflac.jpg",
       "category": "download",
       "tags": [
@@ -100,7 +100,7 @@
         "download"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-27T00:00:00Z",
+      "updated_at": "2026-12-30T00:00:00Z",
       "min_app_version": "4.5.1"
     },
     {
