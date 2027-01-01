@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T00:00:00Z",
+  "updated_at": "2027-01-01T00:00:00Z",
   "extensions": [
     {
       "id": "spotify-web",
@@ -294,10 +294,10 @@
       "id": "utilities",
       "name": "utilities",
       "display_name": "Mornye Utilities (Python)",
-      "version": "1.1.9",
+      "version": "1.1.11",
       "description": "For Mornye-Python only. Provides metadata, browser and signed-session utilities.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/utilities.sflx",
-      "sha256": "2b954dec9dab388c62b019e14c771d22868cb58095cc59efd69d4bfc2bc1d81a",
+      "sha256": "0c0ce5d45a9e6a51ec6818efaccc342815b7aa2f8e47def869ba80da6269a594",
       "runtime": "python",
       "category": "utility",
       "tags": [
@@ -309,7 +309,7 @@
         "signed-session"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-31T00:00:00Z"
+      "updated_at": "2027-01-01T00:00:00Z"
     }
   ]
 }
