@@ -61,9 +61,11 @@ utilities installed automatically. After updating a package-only entry,
 run `python3 scripts/build_unified_registry.py` to refresh both files.
 Use `--check` to validate them without writing.
 
-The Python utilities leave software WebGL off by default. The host-only
-`MORNYE_ALLOW_UNSAFE_SWIFTSHADER` opt-in reduces browser security and
-requires a working Chromium sandbox. Leave it unset for normal use.
+The Python utilities turn software WebGL on by default only in a container
+without a GPU, where WebGL is missing otherwise and Turnstile tends to time out.
+It reduces browser security: set `MORNYE_ALLOW_UNSAFE_SWIFTSHADER=0` to keep it
+off. Anywhere else it stays off unless the host sets the variable to `1`, which
+requires a working Chromium sandbox.
 Clearing a session keeps the install ID and any server-requested wait.
 Pauses saved by earlier versions also remain in effect until they expire.
 
