@@ -1,36 +1,18 @@
 """Exercise packaged response handling without loading browser or HTTP clients."""
 
-import ast
-import json
-import time
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
-from zipfile import ZipFile
+from unittest.mock import AsyncMock
 
-
-ROOT = Path(__file__).resolve().parents[1]
+if __package__:
+    from .helpers.packaged_utilities import load_module
+else:
+    from helpers.packaged_utilities import load_module
 
 
 class PythonUtilitiesTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        with ZipFile(ROOT / "extensions/utilities.sflx") as archive:
-            tree = ast.parse(archive.read("signed_session_mobile.py"))
-        names = {"_requests_dolby_atmos", "perform_signed_fetch"}
-        functions = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
-        self.assertEqual({node.name for node in functions}, names)
-        module = ast.parse("from __future__ import annotations\n")
-        module.body.extend(functions)
-        self.namespace = {
-            "json": json, "time": time, "logger": Mock(),
-            "_download_timeout_key": Mock(return_value="request"),
-            "_clear_download_timeout": Mock(),
-            "retry_after_header_seconds": lambda value: int(value or 0),
-            "parse_session_error": Mock(return_value=None),
-            "httpx": SimpleNamespace(TimeoutException=TimeoutError),
-        }
-        exec(compile(module, "packaged signed response handling", "exec"), self.namespace)
+        self.mobile = load_module("signed_session_mobile")
 
     async def fetch(self, body, status=502):
         response = SimpleNamespace(
@@ -40,9 +22,10 @@ class PythonUtilitiesTest(unittest.IsolatedAsyncioTestCase):
         )
         client = SimpleNamespace(
             authenticated=True, namespace="generic-media",
+            header_prefix="X-Sig-", endpoints={},
             request=AsyncMock(return_value=response),
         )
-        result = await self.namespace["perform_signed_fetch"](
+        result = await self.mobile.perform_signed_fetch(
             client, "POST", "/dl/media", body, {},
         )
         client.request.assert_awaited_once()

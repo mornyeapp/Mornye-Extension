@@ -308,10 +308,10 @@
       "id": "utilities",
       "name": "utilities",
       "display_name": "Mornye Utilities (Python)",
-      "version": "1.1.10",
+      "version": "1.1.11",
       "description": "For Mornye-Python only. Provides metadata, browser and signed-session utilities.",
       "download_url": "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/extensions/utilities.sflx",
-      "sha256": "4a6dd0a6305ee994ab94cc6b9498cbb2fb89fed1d26b08b56968440e3d93f648",
+      "sha256": "274173717ce254a0a3423bca19b24324b780a1ddc797aa853c4ad7ae85653880",
       "runtime": "python",
       "category": "utility",
       "tags": [
